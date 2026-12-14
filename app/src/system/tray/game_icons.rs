@@ -66,6 +66,13 @@ impl GameIcons {
         }
     }
 
+    /// Whether `app_name` is in the library, as [`prepare`](Self::prepare)
+    /// read it; `true` when it could not be read (no game is left out then).
+    pub fn in_library(&self, app_name: &str) -> bool {
+        let s = self.state();
+        s.stamp.is_none() || s.chains.contains_key(app_name)
+    }
+
     /// The picture of `app_name`, `size` px square; `None` when the game has
     /// none on disk, or was not in [`prepare`](Self::prepare)'s list.
     pub fn get(&self, app_name: &str, size: u32) -> Option<Icon> {
@@ -151,8 +158,10 @@ mod tests {
         let expected = Icon::from_rgba(16, 16, [200, 0, 0, 255].repeat(16 * 16)).unwrap();
         assert_eq!(icon, expected);
         assert!(icons.get("a", 32).is_some());
-        // A game not in the library has none.
+        // A game not in the library has none, and is not listed.
         assert!(icons.get("gone", 16).is_none());
+        assert!(icons.in_library("a"));
+        assert!(!icons.in_library("gone"));
     }
 
     #[test]

@@ -52,11 +52,13 @@ impl SysSettings {
 }
 
 /// The games the tray lists (Linux, Windows), from `store/config.json`, as
-/// `(appName, title)`; the games in `games.hidden` are left out.
+/// `(appName, title)`; the games in `games.hidden` are left out, and
+/// [`shown`](Self::shown) leaves out those no longer in the library.
 #[cfg(any(test, target_os = "linux", windows))]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TrayGames {
-    /// `games.recent`, most recent first, at most `max_recent`.
+    /// `games.recent`, most recent first; at most `max_recent` once
+    /// [`shown`](Self::shown).
     pub recent: Vec<(String, String)>,
     /// `games.favourites`, by title (as the A-Z sorts compare them).
     pub favourites: Vec<(String, String)>,
@@ -64,7 +66,7 @@ pub struct TrayGames {
 
 #[cfg(any(test, target_os = "linux", windows))]
 impl TrayGames {
-    pub fn load(data_paths: &DataPaths, max_recent: usize) -> Self {
+    pub fn load(data_paths: &DataPaths) -> Self {
         let doc = heronite_data::json_store::read_value(&data_paths.store_config()).unwrap_or(Value::Null);
         let list = |key: &str| doc.get("games").and_then(|g| g.get(key)).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
         fn app_name(e: &Value) -> Option<&str> {
@@ -78,11 +80,22 @@ impl TrayGames {
                 Some((app.to_string(), title.to_string()))
             })
         };
-        let recent = games("recent").take(max_recent).collect();
+        let recent = games("recent").collect();
         let mut seen = std::collections::HashSet::new();
         let mut favourites: Vec<(String, String)> = games("favourites").filter(|(app, _)| seen.insert(app.clone())).collect();
         favourites.sort_by_cached_key(|(_, title)| heronite_data::organize::sort_name(title).to_lowercase());
         Self { recent, favourites }
+    }
+
+    /// What the menu shows: the games `in_library` knows (a game removed from
+    /// the library, or a store's game gone with its uninstall, stays in
+    /// `games.recent` and `games.favourites`, and would be a row that
+    /// launches nothing), then at most `max_recent` recent ones.
+    pub fn shown(mut self, max_recent: usize, in_library: impl Fn(&str) -> bool) -> Self {
+        self.recent.retain(|(app, _)| in_library(app));
+        self.recent.truncate(max_recent);
+        self.favourites.retain(|(app, _)| in_library(app));
+        self
     }
 
     /// Every game listed, recent ones first, each once (Windows draws their
@@ -135,10 +148,10 @@ mod tests {
             r#"{"games":{"recent":[{"appName":"a","title":"A"},{"appName":"b"},{"title":"no app"},{"appName":"c","title":"C"}]}}"#,
         )
         .unwrap();
-        let recent = |limit| TrayGames::load(&data_paths, limit).recent;
+        let recent = |limit| TrayGames::load(&data_paths).shown(limit, |_| true).recent;
         assert_eq!(recent(5), vec![("a".into(), "A".into()), ("b".into(), "b".into()), ("c".into(), "C".into())]);
         assert_eq!(recent(1).len(), 1);
-        assert_eq!(TrayGames::load(&DataPaths::at(dir.path().join("none")), 5), TrayGames::default());
+        assert_eq!(TrayGames::load(&DataPaths::at(dir.path().join("none"))), TrayGames::default());
     }
 
     #[test]
@@ -153,7 +166,7 @@ mod tests {
         .unwrap();
         // The limit counts the games that are shown: a hidden one does not
         // take a place.
-        assert_eq!(TrayGames::load(&data_paths, 2).recent, vec![("a".into(), "A".into()), ("b".into(), "B".into())]);
+        assert_eq!(TrayGames::load(&data_paths).shown(2, |_| true).recent, vec![("a".into(), "A".into()), ("b".into(), "B".into())]);
     }
 
     #[test]
@@ -180,9 +193,29 @@ mod tests {
         .unwrap();
         // Not limited like the recent games; articles and numerals read as
         // in the Collection's A-Z sort; a game listed twice shows once.
-        let games = TrayGames::load(&data_paths, 1);
+        let games = TrayGames::load(&data_paths).shown(1, |_| true);
         let titles: Vec<&str> = games.favourites.iter().map(|(_, t)| t.as_str()).collect();
         assert_eq!(titles, ["Final Fantasy VII", "Final Fantasy IX", "n", "the Witness", "Zork"]);
         assert_eq!(games.app_names(), ["z", "ff7", "ff9", "n", "w"]);
+    }
+
+    #[test]
+    fn games_no_longer_in_the_library_are_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_paths = DataPaths::at(dir.path());
+        std::fs::create_dir_all(dir.path().join("store")).unwrap();
+        std::fs::write(
+            data_paths.store_config(),
+            r#"{"games":{
+                "recent":[{"appName":"demo","title":"Demo"},{"appName":"a","title":"A"},{"appName":"b","title":"B"}],
+                "favourites":[{"appName":"demo","title":"Demo"},{"appName":"a","title":"A"}]
+            }}"#,
+        )
+        .unwrap();
+        // The limit counts the games that are shown: a removed one does not
+        // take a place.
+        let games = TrayGames::load(&data_paths).shown(2, |app| app != "demo");
+        assert_eq!(games.recent, vec![("a".into(), "A".into()), ("b".into(), "B".into())]);
+        assert_eq!(games.favourites, vec![("a".into(), "A".into())]);
     }
 }
