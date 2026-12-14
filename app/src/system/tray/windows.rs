@@ -219,15 +219,19 @@ mod tests {
     fn menu_rows_send_their_commands() {
         let dir = tempfile::tempdir().unwrap();
         let data_paths = DataPaths::at(dir.path());
-        // `tj` has a cover: its rows get a picture.
+        // `tj` has a cover: its rows get a picture; `zz` has none. `gone` is
+        // no longer in the library: left out.
         let cover = dir.path().join("tj.png");
         image::RgbaImage::from_pixel(8, 8, image::Rgba([0, 200, 0, 255])).save(&cover).unwrap();
-        let games = serde_json::json!({"games": [{"app_name": "tj", "title": "Tom & Jerry", "runner": "sideload", "art_square": cover.to_str().unwrap()}]});
+        let games = serde_json::json!({"games": [
+            {"app_name": "tj", "title": "Tom & Jerry", "runner": "sideload", "art_square": cover.to_str().unwrap()},
+            {"app_name": "zz", "title": "Zz", "runner": "sideload"}
+        ]});
         heronite_data::json_store::write(&data_paths.sideload_library(), &games).unwrap();
         std::fs::create_dir_all(data_paths.store_config().parent().unwrap()).unwrap();
         std::fs::write(
             data_paths.store_config(),
-            r#"{"games":{"recent":[{"appName":"tj","title":"Tom & Jerry"}],"favourites":[{"appName":"zz","title":"Zz"},{"appName":"tj","title":"Tom & Jerry"}]}}"#,
+            r#"{"games":{"recent":[{"appName":"gone","title":"Gone"},{"appName":"tj","title":"Tom & Jerry"}],"favourites":[{"appName":"zz","title":"Zz"},{"appName":"gone","title":"Gone"},{"appName":"tj","title":"Tom & Jerry"}]}}"#,
         )
         .unwrap();
         let (tx, mut rx) = unbounded();
