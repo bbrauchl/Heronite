@@ -243,6 +243,10 @@ pub struct SettingsPanel {
     pub(super) umu: Option<fixes::UmuData>,
     /// Why the sandbox cannot run here (`None` while looked at; `Some(None)`: it can).
     pub(super) sandbox_host: Option<Option<String>>,
+    /// Detailed sandbox policy controls start collapsed for a simple first view.
+    pub(super) sandbox_advanced_open: bool,
+    pub(super) sandbox_path_open: Option<usize>,
+    pub(super) sandbox_resource_open: Option<heronite_launch::sandbox::filesystem::Resource>,
     /// The launch presets of every game.
     pub(super) presets: Vec<heronite_data::launch_presets::Preset>,
     pub(super) env_error: String,
@@ -401,6 +405,9 @@ impl SettingsPanel {
             reshade: Default::default(),
             umu: None,
             sandbox_host: None,
+            sandbox_advanced_open: false,
+            sandbox_path_open: None,
+            sandbox_resource_open: None,
             presets: Vec::new(),
             env_error: String::new(),
             env_text: None,

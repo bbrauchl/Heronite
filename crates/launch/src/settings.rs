@@ -114,6 +114,11 @@ pub struct GameSettings {
     pub umu_id: String,
     /// `heroniteSandbox` (see [`crate::sandbox`]).
     pub sandbox: crate::sandbox::Sandbox,
+    /// Whether a sandbox setting is present in the effective settings map. Special launch modes
+    /// such as emulators can choose a safe default without overriding an explicit user choice.
+    pub sandbox_configured: bool,
+    /// Logical filesystem permissions (`heroniteSandboxFilesystem`), resolved against each game at launch.
+    pub filesystem: crate::sandbox::filesystem::FilesystemPolicy,
 }
 
 fn truthy(v: Option<&Value>) -> bool {
@@ -199,6 +204,7 @@ impl GameSettings {
             wine_prefix = heronite_data::game_config::expand_tilde(&wine_prefix, home);
         }
         let sandbox = crate::sandbox::Sandbox::from_map(m);
+        let filesystem = crate::sandbox::filesystem::FilesystemPolicy::from_value(m.get(crate::sandbox::filesystem::KEY));
         // In the sandbox the shared folders are an exception: hidden, they
         // are not mounted in the runtime's container nor given drive letters.
         let shared_folders = match sandbox.enabled && !sandbox.shared_folders {
@@ -212,6 +218,7 @@ impl GameSettings {
         Self {
             wine_version: parse_wine_version(m.get("wineVersion")),
             wine_prefix,
+            filesystem,
             env_options,
             shared_folders,
             companions: crate::companions::parse_enabled(m.get(crate::companions::KEY)),
@@ -265,6 +272,7 @@ impl GameSettings {
             launch_option: m.get(crate::launch_option::KEY).and_then(crate::launch_option::LaunchOption::from_value),
             umu_id: text(m.get(crate::umu_ids::KEY)).trim().to_string(),
             sandbox,
+            sandbox_configured: m.contains_key(crate::sandbox::KEY),
         }
     }
 }

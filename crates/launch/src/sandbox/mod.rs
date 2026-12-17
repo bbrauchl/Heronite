@@ -1,6 +1,7 @@
 //! The sandbox (`heroniteSandbox`, a Heronite key of the game's settings): everything a game runs,
 //! and everything run in its Wine prefix, goes through bubblewrap (`bwrap`).
 
+pub mod filesystem;
 mod host;
 mod mounts;
 mod script;
@@ -54,13 +55,19 @@ impl Exception {
 }
 
 /// The setting: `{"enabled": true, "network": false, "gameFolder": false, ...}`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sandbox {
     pub enabled: bool,
     pub network: bool,
     pub game_folder: bool,
     pub shared_folders: bool,
     pub devices: bool,
+}
+
+impl Default for Sandbox {
+    fn default() -> Self {
+        Self { enabled: true, network: false, game_folder: false, shared_folders: false, devices: false }
+    }
 }
 
 impl Sandbox {
@@ -72,7 +79,7 @@ impl Sandbox {
         let Some(Value::Object(o)) = v else { return Self::default() };
         let b = |k: &str| o.get(k).and_then(Value::as_bool).unwrap_or(false);
         Self {
-            enabled: b("enabled"),
+            enabled: o.get("enabled").and_then(Value::as_bool).unwrap_or(true),
             network: b(Exception::Network.key()),
             game_folder: b(Exception::GameFolder.key()),
             shared_folders: b(Exception::SharedFolders.key()),

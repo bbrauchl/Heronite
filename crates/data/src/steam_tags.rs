@@ -140,9 +140,6 @@ impl SteamTags {
 
     /// Fills the game's Tag facet.
     pub fn apply(&self, game: &mut CollectionGame) {
-        if self.by_app.is_empty() {
-            return;
-        }
         let Some(id) = game.tag_steam_id() else { return };
         let items = self.by_app.get(id).cloned().unwrap_or_default();
         game.facets.set(FacetKind::Tag, items);

@@ -34,15 +34,98 @@ pub(crate) fn signed_in(paths: &DataPaths, butler: &Butler) -> Result<(Daemon, A
 /// Asks itch.io for the games the account owns, then rebuilds the library
 /// file.
 pub fn refresh(paths: &DataPaths, butler: &Butler) -> Result<usize> {
-    let (mut daemon, account) = signed_in(paths, butler)?;
-    daemon.call("Fetch.ProfileOwnedKeys", json!({ "profileId": account.profile_id, "fresh": true, "limit": 1 }))?;
-    drop(daemon);
-    write_library(paths)
+    let (mut daemon, account) = match signed_in(paths, butler) {
+        Ok(signed_in) => signed_in,
+        Err(err) => {
+            mark_sync_incomplete(paths, db::account(paths).map(|account| account.user_id))?;
+            return Err(err);
+        }
+    };
+    mark_sync_incomplete(paths, Some(account.user_id))?;
+    let result = refresh_snapshot(&mut daemon, account.profile_id);
+    match result {
+        Ok(snapshot) => {
+            drop(daemon);
+            json_store::write(&paths.itch_collections(), &json!({ "userId": account.user_id, "complete": true, "collections": snapshot }))?;
+            write_library(paths)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn refresh_snapshot(daemon: &mut crate::butler::Daemon, profile_id: i64) -> Result<Vec<Value>> {
+    // Butler owns the API and cache semantics. Walk every cursor page, retry
+    // stale pages with `fresh`, and only replace Heronite's collection cache
+    // after the whole snapshot has arrived.
+    fetch_all_pages(daemon, "Fetch.ProfileOwnedKeys", profile_id, None)?;
+    let collections = fetch_all_pages(daemon, "Fetch.ProfileCollections", profile_id, None)?;
+    let mut snapshot = Vec::new();
+    for collection in collections {
+        let id = collection.get("id").and_then(Value::as_i64).context("butler returned an itch.io collection without an id")?;
+        let title = collection.get("title").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+        let games = fetch_all_pages(daemon, "Fetch.CollectionGames", profile_id, Some(id))?;
+        snapshot.push(json!({ "id": id, "title": title, "games": games }));
+    }
+    Ok(snapshot)
+}
+
+fn mark_sync_incomplete(paths: &DataPaths, user_id: Option<i64>) -> Result<()> {
+    let existing = json_store::read_value(&paths.itch_collections()).unwrap_or(Value::Null);
+    let same_user = user_id.is_some() && existing.get("userId").and_then(Value::as_i64) == user_id;
+    let collections = if same_user { existing.get("collections").cloned().unwrap_or_else(|| json!([])) } else { json!([]) };
+    json_store::write(&paths.itch_collections(), &json!({ "userId": user_id, "complete": false, "collections": collections }))
+}
+
+/// Fetches all of a Butler listing's cursor pages, retrying any stale page
+/// once with a forced network refresh. `collection_id` is only used by
+/// `Fetch.CollectionGames`.
+fn fetch_all_pages(daemon: &mut crate::butler::Daemon, method: &str, profile_id: i64, collection_id: Option<i64>) -> Result<Vec<Value>> {
+    const PAGE_LIMIT: usize = 100;
+    const ITEM_LIMIT: usize = 100;
+    collect_pages(|params| daemon.call(method, params), profile_id, collection_id, ITEM_LIMIT, PAGE_LIMIT)
+}
+
+fn collect_pages(
+    mut call: impl FnMut(Value) -> Result<Value>,
+    profile_id: i64,
+    collection_id: Option<i64>,
+    item_limit: usize,
+    page_limit: usize,
+) -> Result<Vec<Value>> {
+    let mut items = Vec::new();
+    let mut cursor: Option<Value> = None;
+    for _ in 0..page_limit {
+        let mut params = json!({ "profileId": profile_id, "limit": item_limit });
+        if let Some(id) = collection_id {
+            params["collectionId"] = json!(id);
+        }
+        if let Some(value) = &cursor {
+            params["cursor"] = value.clone();
+        }
+        let mut fresh = false;
+        let page = loop {
+            params["fresh"] = json!(fresh);
+            let page = call(params.clone())?;
+            if page.get("stale").and_then(Value::as_bool) == Some(true) && !fresh {
+                fresh = true;
+                continue;
+            }
+            anyhow::ensure!(page.get("stale").and_then(Value::as_bool) != Some(true), "butler returned stale data after a forced refresh");
+            break page;
+        };
+        items.extend(page.get("items").and_then(Value::as_array).into_iter().flatten().cloned());
+        cursor = page.get("nextCursor").filter(|v| !v.is_null()).cloned();
+        if cursor.is_none() {
+            return Ok(items);
+        }
+    }
+    anyhow::bail!("butler did not finish paging after {page_limit} pages")
 }
 
 /// Rebuilds `store_cache/itch_library.json` from butler's database, without the network.
 pub fn write_library(paths: &DataPaths) -> Result<usize> {
-    let games = build(paths)?;
+    let mut games = build(paths)?;
+    preserve_previous_library_on_failed_sync(paths, &mut games);
     let count = games.len();
     store(paths).set(KEY, Value::Array(games))?;
     Ok(count)
@@ -88,6 +171,20 @@ fn build(paths: &DataPaths) -> Result<Vec<Value>> {
             games.push(game);
         }
     }
+    let collections = cached_collections(paths);
+    let mut members: HashMap<i64, Vec<String>> = HashMap::new();
+    for collection in &collections {
+        let Some(title) = collection.get("title").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else { continue };
+        let Some(list) = collection.get("games").and_then(Value::as_array) else { continue };
+        for entry in list {
+            let Some(game) = entry.get("game").filter(|g| !g.is_null()) else { continue };
+            let Some(id) = game.get("id").and_then(Value::as_i64) else { continue };
+            let target = members.entry(id).or_default();
+            if !target.iter().any(|name| name.eq_ignore_ascii_case(title)) {
+                target.push(title.to_string());
+            }
+        }
+    }
     games.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()).then(a.id.cmp(&b.id)));
     Ok(games
         .iter()
@@ -116,7 +213,7 @@ fn instant(raw: &str) -> Option<String> {
 }
 
 /// One owned game (and its install) as a `GameInfo`.
-pub(crate) fn to_game_info(game: &Owned, cave: Option<&Cave>) -> Value {
+pub(crate) fn to_game_info(game: &Owned, cave: Option<&Cave>, collections: &[String]) -> Value {
     let title = if game.title.is_empty() { "???" } else { game.title.as_str() };
     let linux_build = game.linux && !cfg!(windows);
     let (is_installed, install, linux) = match cave {
@@ -162,6 +259,7 @@ pub(crate) fn to_game_info(game: &Owned, cave: Option<&Cave>) -> Value {
         "extra": {
             "about": { "description": game.short_text },
             "storeUrl": game.url,
+            "itchCollections": collections,
         },
     })
 }
@@ -193,6 +291,36 @@ mod tests {
     use super::*;
     use crate::db::tests::{cave, library, verdict};
     use heronite_data::json_store;
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+
+    #[test]
+    fn pages_owned_keys_and_collections_and_forces_stale_pages_fresh() {
+        let responses = RefCell::new(VecDeque::from([
+            json!({ "stale": true, "items": [{"id": "stale"}], "nextCursor": {"page": 9} }),
+            json!({ "stale": false, "items": [{"id": 1}], "nextCursor": {"page": 2} }),
+            json!({ "items": [{"id": 2}] }),
+        ]));
+        let requests = RefCell::new(Vec::new());
+        let found = collect_pages(
+            |params| {
+                requests.borrow_mut().push(params);
+                Ok(responses.borrow_mut().pop_front().unwrap())
+            },
+            7,
+            Some(42),
+            1,
+            3,
+        )
+        .unwrap();
+        assert_eq!(found, [json!({"id": 1}), json!({"id": 2})]);
+        let requests = requests.borrow();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[0]["fresh"], false);
+        assert_eq!(requests[1]["fresh"], true);
+        assert_eq!(requests[0]["collectionId"], 42);
+        assert_eq!(requests[2]["cursor"], json!({ "page": 2 }));
+    }
 
     #[test]
     fn owned_games_with_their_installs_become_the_library() {
@@ -218,6 +346,20 @@ mod tests {
 
         cave(&conn, "c2", 30, ("linux-only", ""), &json!({"candidates": null}).to_string(), "2026-01-01T00:00:00Z");
 
+        json_store::write(
+            &paths.itch_collections(),
+            &json!({ "collections": [
+                { "id": 1, "title": "Favourites", "games": [
+                    { "game": { "id": 10, "title": "Celeste Classic", "url": "https://maddy.itch.io/celeste", "cover_url": "https://img.itch.zone/c.png", "classification": "game", "traits": ["p_linux", "p_windows"] } },
+                    { "game": { "id": 50, "title": "Collection Only", "url": "https://author.itch.io/collection-only", "classification": "game", "traits": ["p_linux"] } }
+                ] },
+                { "id": 2, "title": "Backlog", "games": [
+                    { "game": { "id": 10, "title": "Celeste Classic", "url": "https://maddy.itch.io/celeste", "classification": "game", "traits": ["p_linux", "p_windows"] } },
+                    { "game": { "id": 50, "title": "Collection Only", "url": "https://author.itch.io/collection-only", "classification": "game", "traits": ["p_linux"] } }
+                ] }
+            ] }),
+        )
+        .unwrap();
         let expected: &[&str] = &["Celeste Classic", "Linux Only", "Penguin: Story"];
         assert_eq!(write_library(&paths).unwrap(), expected.len());
         let raw = json_store::read_value(&paths.itch_library()).unwrap();
@@ -231,6 +373,7 @@ mod tests {
         assert_eq!((celeste["is_installed"].as_bool(), &celeste["install"]), (Some(false), &json!({})));
         assert_eq!(celeste["art_cover"], "https://img.itch.zone/c.png");
         assert_eq!(celeste["extra"]["storeUrl"], "https://maddy.itch.io/celeste");
+        assert_eq!(celeste["extra"]["itchCollections"], json!(["Favourites", "Backlog"]));
         assert_eq!(celeste["folder_name"], "celeste", "the folder butler makes");
         assert_eq!(celeste["is_linux_native"], !cfg!(windows));
         assert_eq!(celeste["acquired"], "2019-03-07T12:34:56Z", "its first key");
@@ -255,6 +398,7 @@ mod tests {
         assert!(linux_only["install"].get("executable").is_none(), "the game settings can name one");
         assert_eq!(linux_only["install"]["platform"], if cfg!(windows) { "Windows" } else { "linux" });
         assert_eq!(linux_only["acquired"], "2021-05-02");
+        assert!(list.iter().all(|g| g["app_name"] != "50"), "collection membership is not proof of ownership");
 
         assert_eq!(stats(&paths), Stats { owned: expected.len(), installed: 2 });
         assert_eq!(game_info(&paths, "20").unwrap()["title"], "Penguin: Story");
@@ -280,5 +424,33 @@ mod tests {
         let titles: Vec<String> = cached(&paths).iter().map(|g| g["title"].as_str().unwrap().to_string()).collect();
         assert_eq!(titles, ["Linux Only", "Penguin: Story"]);
         assert!(crate::ops::cached_updates(&paths).is_empty());
+    }
+
+    #[test]
+    fn an_incomplete_account_sync_keeps_the_previous_library_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = DataPaths::at(dir.path());
+        let conn = library(&paths);
+        conn.execute("INSERT INTO profiles (id, api_key, user_id) VALUES (7, 'key', 7)", []).unwrap();
+        json_store::write(&paths.itch_collections(), &json!({ "userId": 7, "complete": false, "collections": [] })).unwrap();
+        store(&paths)
+            .set(
+                KEY,
+                json!([{
+                    "runner": "itch",
+                    "app_name": "50",
+                    "title": "Previously known game",
+                    "is_installed": true,
+                    "install": { "install_path": "/old/path" }
+                }]),
+            )
+            .unwrap();
+
+        assert_eq!(write_library(&paths).unwrap(), 1);
+        let game = &store(&paths).get(KEY).unwrap()[0];
+        assert_eq!(game["app_name"], "50");
+        assert_eq!(game["title"], "Previously known game");
+        assert_eq!(game["is_installed"], false);
+        assert_eq!(game["install"], json!({}));
     }
 }

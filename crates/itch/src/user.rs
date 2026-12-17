@@ -28,6 +28,7 @@ fn clean_key(text: &str) -> String {
 
 /// Signs in with `key` (the only account: an earlier one is signed out).
 pub fn login(paths: &DataPaths, butler: &Butler, key: &str) -> Result<Account> {
+    let previous_user = db::account(paths).map(|account| account.user_id);
     let key = clean_key(key);
     anyhow::ensure!(!key.is_empty(), tr!("Paste your itch.io API key"));
     let mut daemon = butler.start(paths)?;
@@ -39,7 +40,12 @@ pub fn login(paths: &DataPaths, butler: &Butler, key: &str) -> Result<Account> {
         daemon.call("Profile.Forget", json!({ "profileId": other }))?;
     }
     drop(daemon);
-    db::account(paths).context(tr!("itch.io did not accept the API key"))
+    let account = db::account(paths).context(tr!("itch.io did not accept the API key"))?;
+    if previous_user != Some(account.user_id) {
+        library::clear_collections(paths)?;
+        library::write_library(paths)?;
+    }
+    Ok(account)
 }
 
 fn profiles(daemon: &mut Daemon) -> Result<Vec<i64>> {
@@ -57,6 +63,7 @@ pub fn logout(paths: &DataPaths) -> Result<()> {
         }
     }
     crate::ops::forget_updates(paths);
+    library::clear_collections(paths)?;
     library::write_library(paths)?;
     Ok(())
 }

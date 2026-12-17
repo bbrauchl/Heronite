@@ -234,6 +234,13 @@ impl DataPaths {
     pub fn itch_library(&self) -> PathBuf {
         self.j("store_cache/itch_library.json")
     }
+
+    /// Cached collection membership fetched through itch.io's supported
+    /// butler API. Kept separately so a failed refresh cannot replace the
+    /// last complete library snapshot.
+    pub fn itch_collections(&self) -> PathBuf {
+        self.j("store_cache/itch_collections.json")
+    }
     /// The Steam library as the client last showed it (`steam_owned`).
     pub fn steam_owned(&self) -> PathBuf {
         self.j("store_cache/steam_library.json")

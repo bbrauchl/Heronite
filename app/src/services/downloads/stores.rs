@@ -249,26 +249,31 @@ impl Downloads {
                         }
                     };
                     // The library right away, like after an Epic login.
-                    let local = match refresh_blocking(&paths, store) {
-                        Ok(local) => local,
+                    let (local, sync_error) = match refresh_blocking(&paths, store) {
+                        Ok(local) => (local, None),
                         Err(err) => {
                             log::warn!("{}: refreshing the library after the login: {err:#}", store.runner());
-                            read_local(&paths, store)
+                            (read_local(&paths, store), Some(format!("{err:#}")))
                         }
                     };
-                    anyhow::Ok((name, local))
+                    anyhow::Ok((name, local, sync_error))
                 })
                 .await;
             this.update(cx, |this, cx| {
                 this.store_mut(store).logging_in = false;
                 match res {
-                    Ok((name, local)) => {
+                    Ok((name, local, sync_error)) => {
                         if store == Store::Amazon {
                             this.amazon_login = None;
                         }
                         this.store_mut(store).account.expired = false;
                         this.apply_local(store, local);
                         this.toast(cx, tr!("Logged in as {name}", name), false);
+                        if let Some(error) = sync_error {
+                            let first_line = error.lines().next().unwrap_or_default().to_string();
+                            this.store_mut(store).last_error = Some(error);
+                            this.toast(cx, tr!("Signed in, but could not sync the library: {error}", error = first_line), true);
+                        }
                         this.emit(cx, DownloadsEvent::LibraryChanged);
                         // The games the Amazon Games app already installed on this PC.
                         if store == Store::Amazon {
