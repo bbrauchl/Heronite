@@ -20,6 +20,8 @@ pub const OAUTH_REDIRECT_URI: &str = "heronite://itch-auth";
 /// `collection:view` is required by the server API but is rejected by OAuth.
 /// Use a user-generated API key for collection-game sync instead.
 pub const OAUTH_SCOPES: &str = "profile:me profile:owned profile:collections game:view:uploads";
+/// Opt-in experiment for requesting all collection scopes from OAuth.
+const EXPERIMENT_ALL_COLLECTION_SCOPES_ENV: &str = "HERONITE_ITCH_EXPERIMENT_ALL_COLLECTION_SCOPES";
 /// Public OAuth app ID registered for [`OAUTH_REDIRECT_URI`].
 pub const DEFAULT_OAUTH_CLIENT_ID: &str = "3899a25f2bf2425068c7cdacacf9c58e";
 
@@ -49,6 +51,20 @@ pub fn oauth_client_id() -> Option<String> {
 
 /// Creates itch.io's official OAuth 2.0 Authorization Code + PKCE request.
 pub fn begin_oauth(client_id: &str) -> Result<OAuthLoginRequest> {
+    let experiment = std::env::var(EXPERIMENT_ALL_COLLECTION_SCOPES_ENV).is_ok_and(|value| value == "1");
+    let scopes = requested_oauth_scopes(experiment);
+    begin_oauth_with_scopes(client_id, &scopes)
+}
+
+fn requested_oauth_scopes(all_collection_scopes_experiment: bool) -> String {
+    if all_collection_scopes_experiment {
+        format!("{OAUTH_SCOPES} collection:*")
+    } else {
+        OAUTH_SCOPES.to_string()
+    }
+}
+
+fn begin_oauth_with_scopes(client_id: &str, scopes: &str) -> Result<OAuthLoginRequest> {
     anyhow::ensure!(!client_id.trim().is_empty(), "itch.io browser sign-in is not configured (missing OAuth client ID)");
     let mut verifier_bytes = [0u8; 32];
     let mut state_bytes = [0u8; 32];
@@ -60,7 +76,7 @@ pub fn begin_oauth(client_id: &str) -> Result<OAuthLoginRequest> {
     let mut url = Url::parse("https://itch.io/user/oauth")?;
     url.query_pairs_mut()
         .append_pair("client_id", client_id)
-        .append_pair("scope", OAUTH_SCOPES)
+        .append_pair("scope", scopes)
         .append_pair("redirect_uri", OAUTH_REDIRECT_URI)
         .append_pair("response_type", "code")
         .append_pair("state", &state)
@@ -244,7 +260,7 @@ mod tests {
 
     #[test]
     fn browser_login_uses_pkce_s256_and_a_custom_callback() {
-        let request = begin_oauth("public-client-123").unwrap();
+        let request = begin_oauth_with_scopes("public-client-123", OAUTH_SCOPES).unwrap();
         let url = Url::parse(&request.url).unwrap();
         let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(request.verifier.as_bytes()));
@@ -257,6 +273,18 @@ mod tests {
         assert_eq!(query["code_challenge"], challenge);
         assert_eq!(query["state"], request.state);
         assert_ne!(request.verifier, request.state);
+    }
+
+    #[test]
+    fn all_collection_scopes_experiment_only_adds_an_opt_in_wildcard() {
+        assert_eq!(requested_oauth_scopes(false), OAUTH_SCOPES);
+        let scopes = requested_oauth_scopes(true);
+        assert!(scopes.ends_with(" collection:*"));
+        assert!(!scopes.contains("collection:view"));
+
+        let request = begin_oauth_with_scopes("public-client-123", &scopes).unwrap();
+        let query: std::collections::HashMap<_, _> = Url::parse(&request.url).unwrap().query_pairs().into_owned().collect();
+        assert_eq!(query["scope"], scopes);
     }
 
     #[test]
