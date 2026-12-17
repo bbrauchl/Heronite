@@ -84,6 +84,8 @@ pub struct Downloads {
     ext_view: Option<heronite_ext::downloads::DownloadQueue>,
     /// The extension whose pause holds the queue now.
     ext_pause: ext::ExtPause,
+    /// One in-flight itch.io OAuth + PKCE request; its verifier is memory-only.
+    itch_oauth: Option<heronite_itch::user::OAuthLoginRequest>,
     /// Games of the Amazon Games app are being brought in (`amazon_app`).
     amazon_app_importing: bool,
     /// GOG Galaxy's games are being looked for (`gog_galaxy`).
@@ -163,6 +165,7 @@ impl Downloads {
             ext_told: Default::default(),
             ext_view: None,
             ext_pause: Default::default(),
+            itch_oauth: None,
             amazon_app_importing: false,
             gog_galaxy_importing: false,
         };
@@ -337,7 +340,7 @@ impl Downloads {
 
     fn apply_account(&mut self, info: Option<UserInfo>) {
         self.account = match info {
-            Some(i) => Account { logged_in: true, name: i.display_name, expired: false },
+            Some(i) => Account { logged_in: true, name: i.display_name, id: None, sync: None, expired: false },
             None => Account { expired: self.account.expired, ..Account::default() },
         };
     }

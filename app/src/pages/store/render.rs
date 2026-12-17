@@ -44,7 +44,11 @@ impl<K: StoreKind> StorePage<K> {
                                 .text_color(theme::text_primary())
                                 .child(state.account.name.clone()),
                         )
-                        .child(div().flex().child(status_pill(tr!("Logged in to {store}", store = store.name()), theme::success()))),
+                        .child(div().flex().child(if state.account.expired {
+                            status_pill(tr!("Default account unavailable"), theme::danger_text())
+                        } else {
+                            status_pill(tr!("Logged in to {store}", store = store.name()), theme::success())
+                        })),
                 )
                 .child(button(self.id("logout"), ButtonKind::Glass, tr!("Log out")).on_click(cx.listener(|this, _, _, cx| {
                     this.confirm_logout = !this.confirm_logout;
@@ -52,6 +56,38 @@ impl<K: StoreKind> StorePage<K> {
                 })))
                 .into_any_element(),
         );
+        if store == Store::Itch {
+            for account in &state.accounts {
+                let Some(id) = account.id.clone() else { continue };
+                let is_default = state.default_account_id.as_deref() == Some(&id);
+                let status = account.sync.as_deref().unwrap_or("Never");
+                let mut account_row = div().flex().items_center().gap(px(10.)).py(px(8.));
+                account_row = account_row.child(div().flex_1().min_w_0().child(format!("{}  ·  {status}", account.name)));
+                if is_default {
+                    account_row = account_row.child(status_pill(tr!("Default account"), theme::accent()));
+                } else {
+                    let account_id = id.clone();
+                    account_row = account_row.child(
+                        button(self.id(&format!("set-default-{id}")), ButtonKind::Glass, tr!("Set as default")).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                let id = account_id.clone();
+                                this.svc.update(cx, |svc, cx| svc.store_set_default(Store::Itch, id, cx));
+                            },
+                        )),
+                    );
+                }
+                let account_id = id;
+                account_row = account_row.child(
+                    button(self.id(&format!("disconnect-account-{account_id}")), ButtonKind::Ghost, tr!("Disconnect")).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            let id = account_id.clone();
+                            this.svc.update(cx, |svc, cx| svc.store_disconnect_account(id, cx));
+                        }),
+                    ),
+                );
+                rows.push(account_row.into_any_element());
+            }
+        }
         if self.confirm_logout {
             rows.push(
                 div()
@@ -165,6 +201,7 @@ impl<K: StoreKind> StorePage<K> {
 
     fn render_login(&mut self, state: &StoreState, cx: &mut Context<Self>) -> Div {
         let store = self.store();
+        let itch = store == Store::Itch;
         let busy = self.window_open || self.fetching_url || state.logging_in;
         let login = row(
             tr!("Log in with {store}", store = store.name()),
@@ -178,6 +215,8 @@ impl<K: StoreKind> StorePage<K> {
                     tr!("Logging in...")
                 } else if state.account.expired {
                     tr!("Log in again")
+                } else if state.account.logged_in && itch {
+                    tr!("Add account")
                 } else {
                     tr!("Log in")
                 },
@@ -186,16 +225,13 @@ impl<K: StoreKind> StorePage<K> {
             ),
         );
         let mut column = div();
-        if store != Store::Itch {
-            column = column.child(caption(tr!("Account"))).child(card([login.into_any_element()]));
-        }
+        column = column.child(caption(tr!("Account"))).child(card([login.into_any_element()]));
 
         let hint = match store {
             Store::Gog => tr!("Sign in to GOG, then copy the address of the page you land on (it contains code=...)."),
             Store::Amazon => tr!("Sign in to Amazon, then copy the address of the amazon.com page you land on."),
             Store::Itch => tr!("On itch.io's API keys page, generate a new key (any name), then copy it."),
         };
-        let itch = store == Store::Itch;
         let step1 = row(
             if itch { tr!("1. Make an API key") } else { tr!("1. Open the login page") },
             Some(hint),
@@ -206,7 +242,13 @@ impl<K: StoreKind> StorePage<K> {
                 .child(action_button(
                     self.id("open-browser"),
                     ButtonKind::Glass,
-                    if self.fetching_url { tr!("Loading...") } else { tr!("Open in browser") },
+                    if self.fetching_url {
+                        tr!("Loading...")
+                    } else if itch {
+                        tr!("Open itch.io sign-in")
+                    } else {
+                        tr!("Open in browser")
+                    },
                     !self.fetching_url,
                     cx.listener(|this, _, _, cx| this.with_login_url(Then::Browser, cx)),
                 ))
@@ -231,7 +273,13 @@ impl<K: StoreKind> StorePage<K> {
                 ),
             ),
         );
-        let browser = if itch { tr!("Log in with an API key") } else { tr!("Or log in with your browser") };
+        let browser = if itch && state.account.logged_in {
+            tr!("Or add an account with an API key")
+        } else if itch {
+            tr!("Or log in with an API key")
+        } else {
+            tr!("Or log in with your browser")
+        };
         column = column.child(caption(browser)).child(card([step1.into_any_element(), step2.into_any_element()]));
         let shown = match store {
             Store::Gog => Some(heronite_gog::user::LOGIN_URL.to_string()),
@@ -313,7 +361,16 @@ impl<K: StoreKind> Render for StorePage<K> {
             return self.render_console(window, cx);
         }
         let state = self.svc.read(cx).store(self.store()).clone();
-        let mut column = if state.account.logged_in { self.render_account(&state, cx) } else { self.render_login(&state, cx) };
+        let mut column = if state.account.logged_in {
+            let account = self.render_account(&state, cx);
+            if self.store() == Store::Itch {
+                account.child(self.render_login(&state, cx))
+            } else {
+                account
+            }
+        } else {
+            self.render_login(&state, cx)
+        };
         if let Some((text, error)) = self.notice.clone() {
             column = column.child(
                 div()

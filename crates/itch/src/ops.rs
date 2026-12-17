@@ -42,7 +42,9 @@ impl ItchJob {
     fn perform(&self, el: &DmElement, cancel: &Cancel, on_progress: &mut dyn FnMut(Progress)) -> Result<()> {
         let game_id: i64 = el.params.app_name.parse().context("not an itch.io game")?;
         let butler = Butler::locate_or_install(&self.paths)?;
-        let (mut daemon, account) = library::signed_in(&self.paths, &butler)?;
+        let account_id = el.params.game_info.pointer("/extra/itchAccountId").and_then(Value::as_str);
+        let account_id = library::account_for_game(&self.paths, &el.params.app_name, account_id)?;
+        let (mut daemon, account) = library::signed_in_for(&self.paths, &butler, &account_id)?;
         match el.kind {
             ElementKind::Install => {
                 let folder = Path::new(&el.params.path);
@@ -175,7 +177,8 @@ pub struct InstallInfo {
 pub fn install_info(paths: &DataPaths, app_name: &str, file: Option<i64>) -> Result<InstallInfo> {
     let game_id: i64 = app_name.parse().context("not an itch.io game")?;
     let butler = Butler::locate_or_install(paths)?;
-    let (mut daemon, account) = library::signed_in(paths, &butler)?;
+    let account_id = library::account_for_game(paths, app_name, None)?;
+    let (mut daemon, account) = library::signed_in_for(paths, &butler, &account_id)?;
     let uploads = files::candidates(&files::fetch(&mut daemon, game_id, account.profile_id)?, cfg!(windows));
     let id = files::id_of(find_file(&uploads, file)?).context("itch.io gave a file without an id")?;
     let plan = daemon.call("Install.PlanUpload", json!({ "uploadId": id }));

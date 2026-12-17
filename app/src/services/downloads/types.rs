@@ -17,6 +17,10 @@ pub struct Busy {
 pub struct Account {
     pub logged_in: bool,
     pub name: String,
+    /// Stable provider account ID (never the display name).
+    pub id: Option<String>,
+    /// Last account-specific sync state for multi-account providers.
+    pub sync: Option<String>,
     /// The saved sign-in stopped working: shown as logged out, with "Log in again", until the next login (or logout).
     pub expired: bool,
 }
@@ -103,6 +107,8 @@ impl Store {
 #[derive(Clone, Debug, Default)]
 pub struct StoreState {
     pub account: Account,
+    pub accounts: Vec<Account>,
+    pub default_account_id: Option<String>,
     pub owned: usize,
     pub installed: usize,
     pub updates: HashSet<String>,

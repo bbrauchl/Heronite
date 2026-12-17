@@ -95,6 +95,36 @@ pub fn account(paths: &DataPaths) -> Option<Account> {
     })
 }
 
+/// Every profile with a saved key. Butler assigns its stable itch.io user ID
+/// as both `profile_id` and `user_id` for authenticated profiles.
+pub fn accounts(paths: &DataPaths) -> Vec<Account> {
+    let Ok(Some(conn)) = open(paths) else { return Vec::new() };
+    accounts_in(&conn).unwrap_or_else(|e| {
+        log::warn!("itch: reading accounts: {e:#}");
+        Vec::new()
+    })
+}
+
+pub fn account_for_profile(paths: &DataPaths, profile_id: i64) -> Option<Account> {
+    accounts(paths).into_iter().find(|a| a.profile_id == profile_id)
+}
+
+fn accounts_in(conn: &Connection) -> Result<Vec<Account>> {
+    let mut stmt = conn.prepare(
+        "SELECT p.id, p.user_id, u.username, u.display_name FROM profiles p LEFT JOIN users u ON u.id = p.user_id
+         WHERE COALESCE(p.api_key, '') <> '' ORDER BY p.last_connected DESC, p.id",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(Account {
+            profile_id: row.get(0)?,
+            user_id: row.get::<_, Option<i64>>(1)?.unwrap_or_default(),
+            username: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+            display_name: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 fn account_in(conn: &Connection) -> Result<Option<Account>> {
     let mut stmt = conn.prepare(
         "SELECT p.id, p.user_id, u.username, u.display_name FROM profiles p LEFT JOIN users u ON u.id = p.user_id

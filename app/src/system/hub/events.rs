@@ -282,8 +282,20 @@ pub(super) fn on_message(cx: &mut App, msg: Message) {
         return;
     }
     // The activation token is a credential: logged only as there or not.
-    let logged = Message { activation_token: msg.activation_token.as_ref().map(|_| "…".into()), ..msg.clone() };
+    let logged = Message {
+        activation_token: msg.activation_token.as_ref().map(|_| "…".into()),
+        itch_oauth: msg.itch_oauth.as_ref().map(|_| heronite_itch::user::OAuthCallback {
+            code: Some("[redacted]".into()),
+            state: Some("[redacted]".into()),
+            error: None,
+        }),
+        ..msg.clone()
+    };
     log::info!("request from another invocation: {logged:?}");
+    if let Some(callback) = msg.itch_oauth.clone() {
+        let downloads = crate::services::downloads(cx);
+        downloads.update(cx, |service, cx| service.itch_oauth_callback(callback, cx));
+    }
     if let Some(req) = &msg.stop {
         stop_game(cx, req);
         if msg.launch.is_none() {

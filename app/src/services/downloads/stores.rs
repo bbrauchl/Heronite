@@ -13,6 +13,8 @@ use super::{Account, Downloads, DownloadsEvent, Store, StoreState};
 /// A store's files as read in the background.
 struct Local {
     account: Option<Account>,
+    accounts: Vec<Account>,
+    default_account_id: Option<String>,
     owned: usize,
     installed: usize,
     updates: Vec<String>,
@@ -27,8 +29,15 @@ fn read_local(paths: &DataPaths, store: Store) -> Local {
                 account: heronite_gog::user::account(paths).filter(|_| heronite_gog::user::is_logged_in(paths)).map(|a| Account {
                     logged_in: true,
                     name: a.username,
+                    id: Some(a.user_id),
+                    sync: None,
                     expired: false,
                 }),
+                accounts: heronite_gog::user::account(paths)
+                    .filter(|_| heronite_gog::user::is_logged_in(paths))
+                    .map(|a| vec![Account { logged_in: true, name: a.username, id: Some(a.user_id), sync: None, expired: false }])
+                    .unwrap_or_default(),
+                default_account_id: None,
                 owned: stats.owned,
                 installed: stats.installed,
                 updates: heronite_gog::updates::cached_updates(paths),
@@ -41,8 +50,15 @@ fn read_local(paths: &DataPaths, store: Store) -> Local {
                 account: heronite_amazon::user::account(paths).filter(|_| heronite_amazon::user::is_logged_in(paths)).map(|a| Account {
                     logged_in: true,
                     name: a.name,
+                    id: Some(a.user_id),
+                    sync: None,
                     expired: false,
                 }),
+                accounts: heronite_amazon::user::account(paths)
+                    .filter(|_| heronite_amazon::user::is_logged_in(paths))
+                    .map(|a| vec![Account { logged_in: true, name: a.name, id: Some(a.user_id), sync: None, expired: false }])
+                    .unwrap_or_default(),
+                default_account_id: None,
                 owned: stats.owned,
                 installed: stats.installed,
                 updates: heronite_amazon::updates::cached_updates(paths),
@@ -51,12 +67,39 @@ fn read_local(paths: &DataPaths, store: Store) -> Local {
         }
         Store::Itch => {
             let stats = heronite_itch::library::stats(paths);
+            let identities = heronite_data::storefront_accounts::AccountStore::load(paths).unwrap_or_default();
+            let accounts: Vec<Account> = heronite_itch::db::accounts(paths)
+                .into_iter()
+                .map(|a| {
+                    let saved = identities.accounts.iter().find(|x| x.identity.account_id == a.user_id.to_string());
+                    Account {
+                        logged_in: true,
+                        name: a.name().to_string(),
+                        id: Some(a.user_id.to_string()),
+                        sync: saved.map(|x| format!("{:?} · {:?}", x.connection, x.sync)),
+                        expired: saved.is_some_and(|x| x.connection == heronite_data::storefront_accounts::ConnectionState::Expired),
+                    }
+                })
+                .collect();
+            let default_account_id =
+                identities.defaults.get(&heronite_data::storefront_accounts::Provider::Itch).map(|r| r.account_id.clone());
+            let current = default_account_id.as_deref().and_then(|id| accounts.iter().find(|a| a.id.as_deref() == Some(id))).cloned();
+            let account = current.or_else(|| {
+                if accounts.is_empty() {
+                    None
+                } else {
+                    Some(Account {
+                        logged_in: true,
+                        name: "Default account disconnected · choose a replacement".into(),
+                        expired: true,
+                        ..Account::default()
+                    })
+                }
+            });
             Local {
-                account: heronite_itch::user::account(paths).map(|a| Account {
-                    logged_in: true,
-                    name: a.name().to_string(),
-                    expired: false,
-                }),
+                account,
+                accounts,
+                default_account_id,
                 owned: stats.owned,
                 installed: stats.installed,
                 updates: heronite_itch::ops::cached_updates(paths),
@@ -126,6 +169,75 @@ pub fn any_library_entry(paths: &DataPaths, app_name: &str) -> Option<Value> {
 }
 
 impl Downloads {
+    /// Starts itch.io's browser based OAuth 2.0 + PKCE login. Butler receives
+    /// the code exchange and owns the resulting credential.
+    pub fn itch_begin_oauth_login(
+        &mut self,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Result<Option<String>, String>, &mut Context<Self>) + 'static,
+    ) {
+        let result = heronite_itch::user::oauth_client_id()
+            .ok_or_else(|| "itch.io browser sign-in needs HERONITE_ITCH_CLIENT_ID, registered for heronite://itch-auth".to_string())
+            .and_then(|client_id| heronite_itch::user::begin_oauth(&client_id).map_err(|e| format!("{e:#}")));
+        let result = match result {
+            Ok(request) => {
+                let url = request.url.clone();
+                self.itch_oauth = Some(request);
+                Ok(Some(url))
+            }
+            Err(error) => Err(error),
+        };
+        then(self, result, cx);
+        cx.notify();
+    }
+
+    /// Receives the custom-scheme callback from the single instance router.
+    pub fn itch_oauth_callback(&mut self, callback: heronite_itch::user::OAuthCallback, cx: &mut Context<Self>) {
+        let Some(request) = self.itch_oauth.clone() else {
+            self.itch.last_error = Some("No itch.io sign-in is waiting for this callback. Start a new sign-in.".into());
+            self.toast(cx, self.itch.last_error.clone().unwrap_or_default(), true);
+            return;
+        };
+        if callback.state.as_deref() != Some(request.state.as_str()) {
+            self.itch.last_error =
+                Some("The itch.io sign-in callback did not match the pending request; the pending sign-in is still active.".into());
+            self.toast(cx, self.itch.last_error.clone().unwrap_or_default(), true);
+            return;
+        }
+        self.itch_oauth = None;
+        self.itch.logging_in = true;
+        self.itch.last_error = None;
+        let paths = self.data_paths.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let butler = Butler::locate_or_install(&paths)?;
+                    let account = heronite_itch::user::complete_oauth(&paths, &butler, &request, &callback)?;
+                    heronite_itch::library::refresh_account(&paths, &butler, account.profile_id)?;
+                    anyhow::Ok(account.name().to_string())
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.itch.logging_in = false;
+                match result {
+                    Ok(name) => {
+                        this.store_reload_local(Store::Itch, cx);
+                        this.toast(cx, tr!("Logged in as {name}", name), false);
+                        this.emit(cx, DownloadsEvent::LibraryChanged);
+                    }
+                    Err(err) => {
+                        let error = format!("{err:#}");
+                        this.itch.last_error = Some(error.clone());
+                        this.toast(cx, error, true);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn store(&self, store: Store) -> &StoreState {
         match store {
             Store::Gog => &self.gog,
@@ -147,6 +259,8 @@ impl Downloads {
         // The tool's files still hold the refused sign-in: it stays expired until the next login.
         let expired = st.account.expired;
         st.account = local.account.unwrap_or_default();
+        st.accounts = local.accounts;
+        st.default_account_id = local.default_account_id;
         if expired {
             st.account.logged_in = false;
             st.account.expired = true;
@@ -234,22 +348,29 @@ impl Downloads {
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_spawn(async move {
-                    let name = match (store, request) {
+                    let (name, itch_profile_id) = match (store, request) {
                         (Store::Amazon, Some(request)) => {
                             let nile = Nile::locate_or_install(&paths)?;
-                            heronite_amazon::user::register(&paths, &nile, &request, &input)?.name
+                            (heronite_amazon::user::register(&paths, &nile, &request, &input)?.name, None)
                         }
                         (Store::Itch, _) => {
                             let butler = Butler::locate_or_install(&paths)?;
-                            heronite_itch::user::login(&paths, &butler, &input)?.name().to_string()
+                            let account = heronite_itch::user::login(&paths, &butler, &input)?;
+                            (account.name().to_string(), Some(account.profile_id))
                         }
                         _ => {
                             let gogdl = Gogdl::locate_or_install(&paths)?;
-                            heronite_gog::user::login(&paths, &gogdl, &input)?.username
+                            (heronite_gog::user::login(&paths, &gogdl, &input)?.username, None)
                         }
                     };
                     // The library right away, like after an Epic login.
-                    let (local, sync_error) = match refresh_blocking(&paths, store) {
+                    let refreshed = if let Some(profile_id) = itch_profile_id {
+                        let butler = Butler::locate_or_install(&paths)?;
+                        heronite_itch::library::refresh_account(&paths, &butler, profile_id).map(|_| read_local(&paths, store))
+                    } else {
+                        refresh_blocking(&paths, store)
+                    };
+                    let (local, sync_error) = match refreshed {
                         Ok(local) => (local, None),
                         Err(err) => {
                             log::warn!("{}: refreshing the library after the login: {err:#}", store.runner());
@@ -317,6 +438,56 @@ impl Downloads {
                         this.store_reload_local(store, cx);
                     }
                     Err(err) => this.toast(cx, format!("{err:#}"), true),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Persists the default for an account-aware provider without refreshing
+    /// its credentials or changing the external client identity.
+    pub fn store_set_default(&mut self, store: Store, account_id: String, cx: &mut Context<Self>) {
+        let result = match store {
+            Store::Itch => heronite_data::storefront_accounts::AccountStore::update(&self.data_paths, |data| {
+                let identity = heronite_data::storefront_accounts::AccountRef::new(
+                    heronite_data::storefront_accounts::Provider::Itch,
+                    account_id.clone(),
+                )?;
+                data.set_default(&identity)
+            }),
+            _ => Err(anyhow::anyhow!("this storefront currently supports one Heronite account")),
+        };
+        match result {
+            Ok(()) => {
+                let st = self.store_mut(store);
+                st.default_account_id = Some(account_id.clone());
+                if let Some(account) = st.accounts.iter().find(|a| a.id.as_deref() == Some(&account_id)) {
+                    st.account = account.clone();
+                }
+                st.last_error = None;
+            }
+            Err(err) => self.store_mut(store).last_error = Some(format!("{err:#}")),
+        }
+        cx.notify();
+    }
+
+    /// Disconnects one itch.io profile and keeps all other profiles and their
+    /// cached library records available.
+    pub fn store_disconnect_account(&mut self, account_id: String, cx: &mut Context<Self>) {
+        let paths = self.data_paths.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let profile_id: i64 = account_id.parse().map_err(|_| anyhow::anyhow!("invalid itch.io account ID"))?;
+                    heronite_itch::user::logout_account(&paths, profile_id)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => this.store_reload_local(Store::Itch, cx),
+                    Err(err) => this.store_mut(Store::Itch).last_error = Some(format!("{err:#}")),
                 }
                 cx.notify();
             })

@@ -1,9 +1,13 @@
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
+use heronite_data::storefront_accounts::AccountStore;
+use heronite_data::storefront_accounts::{
+    AccessKind, AccountRef as StoreAccountRef, ConnectionState, Entitlement, EntitlementSource, Freshness, Provider, SyncState,
+};
 use heronite_data::models::OTHER_INSTALLS;
-use heronite_data::DataPaths;
+use heronite_data::{json_store, DataPaths};
 use heronite_epic::cache_store::CacheStore;
 use heronite_epic::session::SessionExpired;
 use heronite_epic::util::{file_size, remove_special_characters};
@@ -23,7 +27,127 @@ fn store(paths: &DataPaths) -> CacheStore<'_> {
 
 /// Starts butler with the account's key checked: a key itch.io refuses is an expired sign-in.
 pub(crate) fn signed_in(paths: &DataPaths, butler: &Butler) -> Result<(Daemon, Account)> {
-    let account = db::account(paths).ok_or_else(|| anyhow!(SessionExpired).context(tr!("You are not signed in to itch.io")))?;
+    let accounts = db::accounts(paths);
+    let account =
+        match AccountStore::load(paths).ok().and_then(|data| data.defaults.get(&Provider::Itch).cloned()) {
+            Some(default) => accounts.iter().find(|a| a.user_id.to_string() == default.account_id).cloned().ok_or_else(|| {
+                anyhow!(SessionExpired).context("the default itch.io account is disconnected; choose a connected account")
+            })?,
+            None => {
+                let account =
+                    accounts.first().cloned().ok_or_else(|| anyhow!(SessionExpired).context(tr!("You are not signed in to itch.io")))?;
+                crate::user::remember(paths, &account)?;
+                account
+            }
+        };
+    let mut daemon = butler.start(paths)?;
+    if let Err(err) = daemon.call("Profile.UseSavedLogin", json!({ "profileId": account.profile_id })) {
+        crate::user::mark_expired(paths, &account)?;
+        return Err(err.context(SessionExpired).context(tr!("itch.io refused the API key: sign in again")));
+    }
+    Ok((daemon, account))
+}
+
+pub(crate) fn signed_in_for(paths: &DataPaths, butler: &Butler, account_id: &str) -> Result<(Daemon, Account)> {
+    let account = db::accounts(paths)
+        .into_iter()
+        .find(|a| a.user_id.to_string() == account_id)
+        .ok_or_else(|| anyhow!(SessionExpired).context("the selected itch.io account is disconnected"))?;
+    let identity = StoreAccountRef::new(Provider::Itch, account.user_id.to_string())?;
+    let authorized = AccountStore::load(paths)?
+        .entitlements
+        .iter()
+        .any(|e| e.account == identity && e.release_id.starts_with("itch/") && e.freshness == Freshness::Current && e.available);
+    anyhow::ensure!(authorized, "the selected itch.io account has no current verified access; refresh its library first");
+    let mut daemon = butler.start(paths)?;
+    if let Err(err) = daemon.call("Profile.UseSavedLogin", json!({ "profileId": account.profile_id })) {
+        crate::user::mark_expired(paths, &account)?;
+        return Err(err.context(SessionExpired).context(tr!("itch.io refused the API key: sign in again")));
+    }
+    Ok((daemon, account))
+}
+
+pub(crate) fn account_for_game(paths: &DataPaths, app_name: &str, explicit: Option<&str>) -> Result<String> {
+    let store = AccountStore::load(paths)?;
+    if let Some(id) = explicit {
+        let identity = StoreAccountRef::new(Provider::Itch, id.to_string())?;
+        let eligible = store.entitlements.iter().any(|e| {
+            e.account == identity
+                && e.release_id == format!("itch/{app_name}")
+                && e.available
+                && e.freshness == Freshness::Current
+                && matches!(e.access, AccessKind::Owned | AccessKind::Shared | AccessKind::Subscription | AccessKind::Free)
+        });
+        anyhow::ensure!(eligible, "the selected itch.io account has no current verified access to this game");
+        anyhow::ensure!(
+            store.accounts.iter().any(|a| a.identity == identity && a.connection == ConnectionState::Connected),
+            "the selected itch.io account is disconnected"
+        );
+        return Ok(id.to_string());
+    }
+    match store.resolve(&format!("itch/{app_name}"), Provider::Itch) {
+        heronite_data::storefront_accounts::Resolution::Selected(id) => Ok(id.account_id),
+        heronite_data::storefront_accounts::Resolution::ChoiceRequired(_) => {
+            anyhow::bail!("another connected itch.io account may have access; choose it explicitly before installing")
+        }
+        heronite_data::storefront_accounts::Resolution::Unavailable(_) => anyhow::bail!("the selected itch.io account is unavailable"),
+        heronite_data::storefront_accounts::Resolution::NoEligibleAccount => {
+            anyhow::bail!("no connected itch.io account has verified current access; refresh the library or reconnect")
+        }
+    }
+}
+
+/// Refreshes every saved itch.io identity independently, then rebuilds the
+/// combined library. A failed account remains stale and does not prevent the
+/// other accounts from syncing.
+pub fn refresh(paths: &DataPaths, butler: &Butler) -> Result<usize> {
+    let accounts = db::accounts(paths);
+    anyhow::ensure!(!accounts.is_empty(), tr!("You are not signed in to itch.io"));
+    let mut last_count = 0;
+    let mut errors = Vec::new();
+    for account in accounts {
+        match refresh_account(paths, butler, account.profile_id) {
+            Ok(count) => last_count = count,
+            Err(err) => errors.push(format!("{}: {err:#}", account.name())),
+        }
+    }
+    if errors.is_empty() {
+        Ok(last_count)
+    } else {
+        anyhow::bail!("Some itch.io accounts could not be refreshed: {}", errors.join("; "))
+    }
+}
+
+/// Refreshes one chosen account, used immediately after adding it so adding a
+/// second identity does not change which account the default points to.
+pub fn refresh_account(paths: &DataPaths, butler: &Butler, profile_id: i64) -> Result<usize> {
+    let account = db::account_for_profile(paths, profile_id)
+        .ok_or_else(|| anyhow!(SessionExpired).context("the selected itch.io account is disconnected"))?;
+    let (mut daemon, account) = match signed_in_profile(paths, butler, account.clone()) {
+        Ok(signed) => signed,
+        Err(err) => {
+            crate::user::remember_with_state(paths, &account, SyncState::Failed, false)?;
+            return Err(err);
+        }
+    };
+    crate::user::remember_with_state(paths, &account, SyncState::InProgress, false)?;
+    mark_sync_incomplete(paths, Some(account.user_id))?;
+    let result = refresh_snapshot(&mut daemon, account.profile_id);
+    match result {
+        Ok(snapshot) => {
+            drop(daemon);
+            save_collections(paths, account.user_id, true, snapshot)?;
+            reconcile_entitlements(paths, &account)?;
+            write_library(paths)
+        }
+        Err(err) => {
+            crate::user::remember_with_state(paths, &account, SyncState::Failed, false)?;
+            Err(err)
+        }
+    }
+}
+
+fn signed_in_profile(paths: &DataPaths, butler: &Butler, account: Account) -> Result<(Daemon, Account)> {
     let mut daemon = butler.start(paths)?;
     if let Err(err) = daemon.call("Profile.UseSavedLogin", json!({ "profileId": account.profile_id })) {
         return Err(err.context(SessionExpired).context(tr!("itch.io refused the API key: sign in again")));
@@ -31,26 +155,24 @@ pub(crate) fn signed_in(paths: &DataPaths, butler: &Butler) -> Result<(Daemon, A
     Ok((daemon, account))
 }
 
-/// Asks itch.io for the games the account owns, then rebuilds the library
-/// file.
-pub fn refresh(paths: &DataPaths, butler: &Butler) -> Result<usize> {
-    let (mut daemon, account) = match signed_in(paths, butler) {
-        Ok(signed_in) => signed_in,
-        Err(err) => {
-            mark_sync_incomplete(paths, db::account(paths).map(|account| account.user_id))?;
-            return Err(err);
-        }
-    };
-    mark_sync_incomplete(paths, Some(account.user_id))?;
-    let result = refresh_snapshot(&mut daemon, account.profile_id);
-    match result {
-        Ok(snapshot) => {
-            drop(daemon);
-            json_store::write(&paths.itch_collections(), &json!({ "userId": account.user_id, "complete": true, "collections": snapshot }))?;
-            write_library(paths)
-        }
-        Err(err) => Err(err),
-    }
+fn reconcile_entitlements(paths: &DataPaths, account: &Account) -> Result<()> {
+    let identity = StoreAccountRef::new(Provider::Itch, account.user_id.to_string())?;
+    let conn = db::open(paths)?.context("butler database missing after a successful itch.io refresh")?;
+    let owned = db::owned(&conn, account.user_id)?;
+    AccountStore::update(paths, |data| {
+        data.entitlements.retain(|e| e.account != identity);
+        data.entitlements.extend(owned.iter().map(|game| Entitlement {
+            account: identity.clone(),
+            release_id: format!("itch/{}", game.id),
+            access: AccessKind::Owned,
+            source: EntitlementSource::ProviderApi,
+            freshness: Freshness::Current,
+            available: true,
+            license_owner: Some(identity.clone()),
+        }));
+        Ok(())
+    })?;
+    crate::user::remember_with_state(paths, account, SyncState::Complete, true)
 }
 
 fn refresh_snapshot(daemon: &mut crate::butler::Daemon, profile_id: i64) -> Result<Vec<Value>> {
@@ -70,10 +192,37 @@ fn refresh_snapshot(daemon: &mut crate::butler::Daemon, profile_id: i64) -> Resu
 }
 
 fn mark_sync_incomplete(paths: &DataPaths, user_id: Option<i64>) -> Result<()> {
-    let existing = json_store::read_value(&paths.itch_collections()).unwrap_or(Value::Null);
-    let same_user = user_id.is_some() && existing.get("userId").and_then(Value::as_i64) == user_id;
-    let collections = if same_user { existing.get("collections").cloned().unwrap_or_else(|| json!([])) } else { json!([]) };
-    json_store::write(&paths.itch_collections(), &json!({ "userId": user_id, "complete": false, "collections": collections }))
+    let Some(user_id) = user_id else { return Ok(()) };
+    save_collections(paths, user_id, false, cached_collections_for(paths, user_id))
+}
+
+fn save_collections(paths: &DataPaths, user_id: i64, complete: bool, collections: Vec<Value>) -> Result<()> {
+    json_store::update_value(&paths.itch_collections(), |doc| {
+        let mut accounts = doc.get("accounts").and_then(Value::as_object).cloned().unwrap_or_default();
+        if accounts.is_empty() {
+            if let (Some(legacy_id), Some(old)) = (doc.get("userId").and_then(Value::as_i64), doc.get("collections")) {
+                let legacy_complete = doc.get("complete").and_then(Value::as_bool).unwrap_or(false);
+                accounts.insert(legacy_id.to_string(), json!({ "complete": legacy_complete, "collections": old }));
+            }
+        }
+        accounts.insert(user_id.to_string(), json!({ "complete": complete, "collections": collections }));
+        *doc = json!({ "accounts": accounts });
+        Ok(())
+    })
+}
+
+fn cached_collections_for(paths: &DataPaths, user_id: i64) -> Vec<Value> {
+    let value = json_store::read_value(&paths.itch_collections()).unwrap_or(Value::Null);
+    value
+        .pointer(&format!("/accounts/{user_id}/collections"))
+        .and_then(Value::as_array)
+        .cloned()
+        .or_else(|| {
+            (value.get("userId").and_then(Value::as_i64) == Some(user_id))
+                .then(|| value.get("collections").and_then(Value::as_array).cloned())
+                .flatten()
+        })
+        .unwrap_or_default()
 }
 
 /// Fetches all of a Butler listing's cursor pages, retrying any stale page
@@ -157,15 +306,22 @@ fn build(paths: &DataPaths) -> Result<Vec<Value>> {
         }
     }
     // The account's games and, signed in or out, the installed ones.
-    let account = db::account(paths);
-    let mut games = match &account {
-        Some(account) => db::owned(&conn, account.user_id)?,
-        None => Vec::new(),
-    };
-    let acquired = match &account {
-        Some(account) => db::acquired(&conn, account.user_id)?,
-        None => HashMap::new(),
-    };
+    let accounts = db::accounts(paths);
+    let mut entitlements: HashMap<i64, Vec<(String, String)>> = HashMap::new();
+    let mut games = Vec::new();
+    for account in &accounts {
+        for game in db::owned(&conn, account.user_id)? {
+            let owners = entitlements.entry(game.id).or_default();
+            owners.push((account.user_id.to_string(), account.name().to_string()));
+            if !games.iter().any(|g: &Owned| g.id == game.id) {
+                games.push(game);
+            }
+        }
+    }
+    let mut acquired = HashMap::new();
+    for account in &accounts {
+        acquired.extend(db::acquired(&conn, account.user_id)?);
+    }
     for game in db::installed(&conn)? {
         if !games.iter().any(|g| g.id == game.id) {
             games.push(game);
@@ -190,12 +346,22 @@ fn build(paths: &DataPaths) -> Result<Vec<Value>> {
         .iter()
         .filter(|g| g.windows || (g.linux && !cfg!(windows)) || caves.contains_key(&g.id))
         .map(|g| {
-            let mut info = to_game_info(g, caves.get(&g.id));
+            let mut info = to_game_info(g, caves.get(&g.id), members.get(&g.id).map(Vec::as_slice).unwrap_or_default());
             if let Some(at) = acquired.get(&g.id).and_then(|at| instant(at)) {
                 info["acquired"] = json!(at);
             }
             if let Some(folders) = others.get(&g.id) {
                 info[OTHER_INSTALLS] = json!(folders);
+            }
+            let owners = entitlements.get(&g.id).cloned().unwrap_or_default();
+            info["extra"]["itchEntitlements"] = json!(owners
+                .iter()
+                .map(|(id, name)| json!({ "accountId": id, "accountName": name, "access": "owned" }))
+                .collect::<Vec<_>>());
+            let selected = AccountStore::load(paths).ok().and_then(|store| store.defaults.get(&Provider::Itch).cloned());
+            let account_id = owners.iter().find(|(id, _)| selected.as_ref().is_some_and(|s| s.account_id == *id)).map(|(id, _)| id.clone());
+            if let Some(id) = account_id {
+                info["extra"]["itchAccountId"] = json!(id);
             }
             info
         })
@@ -209,6 +375,50 @@ fn instant(raw: &str) -> Option<String> {
     match chrono::DateTime::parse_from_rfc3339(&raw.replacen(' ', "T", 1)) {
         Ok(at) => Some(at.to_utc().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
         Err(_) => chrono::NaiveDate::parse_from_str(raw.get(..10)?, "%Y-%m-%d").ok().map(|_| raw.to_string()),
+    }
+}
+
+fn cached_collections(paths: &DataPaths) -> Vec<Value> {
+    let value = json_store::read_value(&paths.itch_collections()).unwrap_or(Value::Null);
+    let mut result: Vec<Value> = value
+        .get("accounts")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|a| a.values())
+        .filter_map(|a| a.get("collections").and_then(Value::as_array))
+        .flatten()
+        .cloned()
+        .collect();
+    if result.is_empty() {
+        result = value.get("collections").and_then(Value::as_array).cloned().unwrap_or_default();
+    }
+    result
+}
+
+pub fn clear_collections(paths: &DataPaths) -> Result<()> {
+    json_store::write(&paths.itch_collections(), &json!({ "userId": null, "complete": true, "collections": [] }))
+}
+
+fn preserve_previous_library_on_failed_sync(paths: &DataPaths, games: &mut Vec<Value>) {
+    let Some(account) = db::account(paths) else { return };
+    let cache = json_store::read_value(&paths.itch_collections()).unwrap_or(Value::Null);
+    let incomplete = cache.pointer(&format!("/accounts/{}/complete", account.user_id)).and_then(Value::as_bool) == Some(false)
+        || (cache.get("complete").and_then(Value::as_bool) == Some(false)
+            && cache.get("userId").and_then(Value::as_i64) == Some(account.user_id));
+    if !incomplete {
+        return;
+    }
+    let Some(previous) = store(paths).get(KEY).and_then(|value| value.as_array().cloned()) else { return };
+    for mut game in previous {
+        let Some(app_name) = game.get("app_name").and_then(Value::as_str) else { continue };
+        if games.iter().any(|current| current.get("app_name").and_then(Value::as_str) == Some(app_name)) {
+            continue;
+        }
+        // Retain the title during an incomplete sync, but don't claim an old
+        // install path is still present if Butler no longer reports its cave.
+        game["is_installed"] = Value::Bool(false);
+        game["install"] = json!({});
+        games.push(game);
     }
 }
 
@@ -320,6 +530,29 @@ mod tests {
         assert_eq!(requests[1]["fresh"], true);
         assert_eq!(requests[0]["collectionId"], 42);
         assert_eq!(requests[2]["cursor"], json!({ "page": 2 }));
+    }
+
+    #[test]
+    fn two_profiles_with_the_same_release_form_one_library_row_with_two_access_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = DataPaths::at(dir.path());
+        let conn = library(&paths);
+        conn.execute_batch(
+            "INSERT INTO profiles (id, api_key, user_id, last_connected) VALUES (7, 'key-a', 7, '2'), (8, 'key-b', 8, '1');
+             INSERT INTO users (id, username, display_name) VALUES (7, 'same', 'Same name'), (8, 'same', 'Same name');
+             INSERT INTO games (id, title, classification, linux) VALUES (42, 'A game', 'game', 'all');
+             INSERT INTO download_keys (id, game_id, owner_id) VALUES (1, 42, 7), (2, 42, 8);",
+        )
+        .unwrap();
+
+        assert_eq!(write_library(&paths).unwrap(), 1);
+        let rows = store(&paths).get(KEY).unwrap();
+        let rows = rows.as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["app_name"], "42");
+        assert_eq!(rows[0]["extra"]["itchEntitlements"].as_array().unwrap().len(), 2);
+        assert_eq!(rows[0]["extra"]["itchEntitlements"][0]["accountName"], "Same name");
+        assert_eq!(rows[0]["extra"]["itchEntitlements"][1]["accountName"], "Same name");
     }
 
     #[test]

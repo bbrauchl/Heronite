@@ -121,7 +121,7 @@ impl<K: StoreKind> StorePage<K> {
         cx.observe_in(&svc, window, |this, svc, window, cx| {
             if svc.read(cx).store(K::STORE).account.logged_in {
                 this.login_url = None;
-                if !this.code.read(cx).value().is_empty() {
+                if !svc.read(cx).store(K::STORE).logging_in && !this.code.read(cx).value().is_empty() {
                     this.code.update(cx, |s, cx| s.set_value("", window, cx));
                 }
             }
@@ -274,9 +274,9 @@ impl<K: StoreKind> StorePage<K> {
     /// Opens the login window (the store's own page, typing the password
     /// needs a keyboard).
     fn start_window_login(&mut self, cx: &mut Context<Self>) {
-        // itch.io has no sign-in page to show: its API keys page opens instead.
+        // itch.io sign-in is handled by the official OAuth + PKCE browser flow.
         if self.store() == Store::Itch {
-            self.open_browser(heronite_itch::user::KEYS_URL, cx);
+            self.with_login_url(Then::Browser, cx);
             return;
         }
         if self.helper_or_notice(cx).is_none() {
@@ -294,7 +294,22 @@ impl<K: StoreKind> StorePage<K> {
         }
         if store == Store::Itch {
             let then = if then == Then::Window { Then::Browser } else { then };
-            self.url_ready(Ok(Some(heronite_itch::user::KEYS_URL.to_string())), then, cx);
+            if self.fetching_url {
+                return;
+            }
+            self.fetching_url = true;
+            self.notice = None;
+            cx.notify();
+            let page = cx.entity().downgrade();
+            self.svc.update(cx, |s, cx| {
+                s.itch_begin_oauth_login(cx, move |_, res, cx| {
+                    page.update(cx, |this, cx| {
+                        this.fetching_url = false;
+                        this.url_ready(res, then, cx);
+                    })
+                    .ok();
+                });
+            });
             return;
         }
         if then != Then::Window {
