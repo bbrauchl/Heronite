@@ -28,15 +28,27 @@ impl<K: StoreKind> PaletteCommands for StorePage<K> {
         let first = || logged_in.not().then(|| tr!("Log in to {store} first", store = name));
         let updates = s.store_updates_count(store);
         let name_of = state.account.name.clone();
+        let login_title = if store == Store::Itch && logged_in { tr!("Add itch.io account") } else { tr!("Log in to {store}", store = name) };
+        let login_description = if store == Store::Itch && logged_in {
+            tr!("Add another itch.io account with browser sign-in or an API key")
+        } else if store == Store::Itch {
+            tr!("Sign in to itch.io with your browser or an API key")
+        } else {
+            tr!("Opens the login window")
+        };
         let mut commands = vec![
             PageCommand::new(
                 "login",
-                tr!("Log in to {store}", store = name),
-                if store == Store::Itch { tr!("Opens itch.io's API keys page") } else { tr!("Opens the login window") },
+                login_title,
+                login_description,
                 Icon::AccountCircle,
             )
             .keywords(keywords(store))
-            .disabled(if logged_in { Some(tr!("Already logged in")) } else { state.logging_in.then(|| tr!("Logging in...")) }),
+            .disabled(if logged_in && store != Store::Itch {
+                Some(tr!("Already logged in"))
+            } else {
+                state.logging_in.then(|| tr!("Logging in..."))
+            }),
             PageCommand::new(
                 "refresh",
                 tr!("Refresh the {store} library", store = name),
