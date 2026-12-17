@@ -15,6 +15,9 @@ use crate::library;
 /// Where the user makes an API key.
 pub const KEYS_URL: &str = "https://itch.io/user/settings/api-keys";
 pub const OAUTH_REDIRECT_URI: &str = "heronite://itch-auth";
+/// itch.io's documented scopes needed to identify the account, fetch owned
+/// keys and collections, and download eligible game uploads through butlerd.
+pub const OAUTH_SCOPES: &str = "profile:me profile:owned profile:collections game:view:uploads";
 /// Public OAuth app ID registered for [`OAUTH_REDIRECT_URI`].
 pub const DEFAULT_OAUTH_CLIENT_ID: &str = "3899a25f2bf2425068c7cdacacf9c58e";
 
@@ -55,7 +58,7 @@ pub fn begin_oauth(client_id: &str) -> Result<OAuthLoginRequest> {
     let mut url = Url::parse("https://itch.io/user/oauth")?;
     url.query_pairs_mut()
         .append_pair("client_id", client_id)
-        .append_pair("scope", "itch")
+        .append_pair("scope", OAUTH_SCOPES)
         .append_pair("redirect_uri", OAUTH_REDIRECT_URI)
         .append_pair("response_type", "code")
         .append_pair("state", &state)
@@ -245,6 +248,7 @@ mod tests {
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(request.verifier.as_bytes()));
         assert_eq!(url.path(), "/user/oauth");
         assert_eq!(query["client_id"], "public-client-123");
+        assert_eq!(query["scope"], OAUTH_SCOPES);
         assert_eq!(query["redirect_uri"], OAUTH_REDIRECT_URI);
         assert_eq!(query["code_challenge_method"], "S256");
         assert_eq!(query["code_challenge"], challenge);
