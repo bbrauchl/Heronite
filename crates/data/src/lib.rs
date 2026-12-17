@@ -78,6 +78,7 @@ pub mod steam_roots;
 pub mod steam_tags;
 pub mod store_folders;
 pub mod time_format;
+pub mod storefront_accounts;
 pub mod timeline;
 pub mod ui_state;
 pub mod xbox;

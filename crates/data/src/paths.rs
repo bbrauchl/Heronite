@@ -81,6 +81,11 @@ impl DataPaths {
     pub fn clients(&self) -> PathBuf {
         self.j("local_library/clients.json")
     }
+    /// Heronite's account identities, defaults, entitlement facts and per-game overrides.
+    /// Provider tokens stay in each provider's private credential store.
+    pub fn storefront_accounts(&self) -> PathBuf {
+        self.j("local_library/storefront-accounts.json")
+    }
     /// The Xbox app's games synced into the Collection (`xbox::XboxPrefs`).
     pub fn xbox(&self) -> PathBuf {
         self.j("local_library/xbox.json")
