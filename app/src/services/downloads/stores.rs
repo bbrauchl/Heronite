@@ -187,8 +187,18 @@ impl Downloads {
             }
             Err(error) => Err(error),
         };
-        then(self, result, cx);
         cx.notify();
+        // The caller can be a StorePage click handler. Invoke its completion
+        // after the current UI update unwinds, otherwise its page.update call
+        // re-enters GPUI's entity update and panics.
+        cx.spawn(async move |this, cx| {
+            this.update(cx, |this, cx| {
+                then(this, result, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Receives the custom-scheme callback from the single instance router.
