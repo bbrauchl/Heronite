@@ -20,8 +20,8 @@ pub const OAUTH_REDIRECT_URI: &str = "heronite://itch-auth";
 /// `collection:view` is required by the server API but is rejected by OAuth.
 /// Use a user-generated API key for collection-game sync instead.
 pub const OAUTH_SCOPES: &str = "profile:me profile:owned profile:collections game:view:uploads";
-/// Opt-in experiment for requesting all collection scopes from OAuth.
-const EXPERIMENT_ALL_COLLECTION_SCOPES_ENV: &str = "HERONITE_ITCH_EXPERIMENT_ALL_COLLECTION_SCOPES";
+/// Opt-in experiment for requesting itch.io's documented write scope.
+const EXPERIMENT_COLLECTION_EDIT_ENV: &str = "HERONITE_ITCH_EXPERIMENT_COLLECTION_EDIT";
 /// Public OAuth app ID registered for [`OAUTH_REDIRECT_URI`].
 pub const DEFAULT_OAUTH_CLIENT_ID: &str = "3899a25f2bf2425068c7cdacacf9c58e";
 
@@ -51,14 +51,14 @@ pub fn oauth_client_id() -> Option<String> {
 
 /// Creates itch.io's official OAuth 2.0 Authorization Code + PKCE request.
 pub fn begin_oauth(client_id: &str) -> Result<OAuthLoginRequest> {
-    let experiment = std::env::var(EXPERIMENT_ALL_COLLECTION_SCOPES_ENV).is_ok_and(|value| value == "1");
+    let experiment = std::env::var(EXPERIMENT_COLLECTION_EDIT_ENV).is_ok_and(|value| value == "1");
     let scopes = requested_oauth_scopes(experiment);
     begin_oauth_with_scopes(client_id, &scopes)
 }
 
-fn requested_oauth_scopes(all_collection_scopes_experiment: bool) -> String {
-    if all_collection_scopes_experiment {
-        format!("{OAUTH_SCOPES} collection:*")
+fn requested_oauth_scopes(collection_edit_experiment: bool) -> String {
+    if collection_edit_experiment {
+        format!("{OAUTH_SCOPES} collection:edit")
     } else {
         OAUTH_SCOPES.to_string()
     }
@@ -276,10 +276,10 @@ mod tests {
     }
 
     #[test]
-    fn all_collection_scopes_experiment_only_adds_an_opt_in_wildcard() {
+    fn collection_edit_experiment_only_adds_the_opt_in_write_scope() {
         assert_eq!(requested_oauth_scopes(false), OAUTH_SCOPES);
         let scopes = requested_oauth_scopes(true);
-        assert!(scopes.ends_with(" collection:*"));
+        assert!(scopes.ends_with(" collection:edit"));
         assert!(!scopes.contains("collection:view"));
 
         let request = begin_oauth_with_scopes("public-client-123", &scopes).unwrap();
