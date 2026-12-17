@@ -15,9 +15,11 @@ use crate::library;
 /// Where the user makes an API key.
 pub const KEYS_URL: &str = "https://itch.io/user/settings/api-keys";
 pub const OAUTH_REDIRECT_URI: &str = "heronite://itch-auth";
-/// itch.io scopes needed to identify the account, fetch owned keys and
-/// collection contents, and download eligible game uploads through butlerd.
-pub const OAUTH_SCOPES: &str = "profile:me profile:owned profile:collections collection:view game:view:uploads";
+/// Third-party OAuth scopes accepted by itch.io for Heronite's registered
+/// client. The official itch app's special `itch` scope is first-party-only;
+/// `collection:view` is required by the server API but is rejected by OAuth.
+/// Use a user-generated API key for collection-game sync instead.
+pub const OAUTH_SCOPES: &str = "profile:me profile:owned profile:collections game:view:uploads";
 /// Public OAuth app ID registered for [`OAUTH_REDIRECT_URI`].
 pub const DEFAULT_OAUTH_CLIENT_ID: &str = "3899a25f2bf2425068c7cdacacf9c58e";
 
@@ -249,7 +251,7 @@ mod tests {
         assert_eq!(url.path(), "/user/oauth");
         assert_eq!(query["client_id"], "public-client-123");
         assert_eq!(query["scope"], OAUTH_SCOPES);
-        assert!(query["scope"].split_whitespace().any(|scope| scope == "collection:view"));
+        assert!(!query["scope"].split_whitespace().any(|scope| scope == "collection:view"));
         assert_eq!(query["redirect_uri"], OAUTH_REDIRECT_URI);
         assert_eq!(query["code_challenge_method"], "S256");
         assert_eq!(query["code_challenge"], challenge);

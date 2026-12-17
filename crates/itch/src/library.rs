@@ -193,10 +193,21 @@ fn refresh_snapshot_with(profile_id: i64, mut call: impl FnMut(&str, Value) -> R
     for collection in collections {
         let id = collection.get("id").and_then(Value::as_i64).context("butler returned an itch.io collection without an id")?;
         let title = collection.get("title").and_then(Value::as_str).unwrap_or_default().trim().to_string();
-        let games = fetch_all_pages_with(&mut call, COLLECTION_GAMES_METHOD, profile_id, Some(id))?;
+        let games = fetch_all_pages_with(&mut call, COLLECTION_GAMES_METHOD, profile_id, Some(id))
+            .map_err(|err| collection_games_error(id, err))?;
         snapshot.push(json!({ "id": id, "title": title, "games": games }));
     }
     Ok(snapshot)
+}
+
+fn collection_games_error(collection_id: i64, err: anyhow::Error) -> anyhow::Error {
+    if format!("{err:#}").contains("collection:view") {
+        err.context(format!(
+            "itch.io denied access to collection {collection_id}: the current credential lacks `collection:view`. Third-party OAuth cannot grant this scope; use an API key created in itch.io account settings to sync collection games"
+        ))
+    } else {
+        err.context(format!("fetching games in itch.io collection {collection_id}"))
+    }
 }
 
 fn mark_sync_incomplete(paths: &DataPaths, user_id: Option<i64>) -> Result<()> {
@@ -569,6 +580,15 @@ mod tests {
         );
         assert_eq!(requests[2].1["collectionId"], 42);
         assert_eq!(requests[2].1["profileId"], 7);
+    }
+
+    #[test]
+    fn collection_scope_failure_explains_the_api_key_fallback() {
+        let err = collection_games_error(42, anyhow!("API key does not allow collection:view"));
+        let message = format!("{err:#}");
+        assert!(message.contains("Third-party OAuth cannot grant this scope"));
+        assert!(message.contains("API key created in itch.io account settings"));
+        assert!(message.contains("API key does not allow collection:view"));
     }
 
     #[test]
