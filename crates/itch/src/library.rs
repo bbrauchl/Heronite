@@ -20,6 +20,10 @@ use crate::files;
 
 const CACHE: &str = "itch_library";
 const KEY: &str = "library";
+// The butlerd request name is hierarchical. `Fetch.CollectionGames` appears
+// in older launcher documentation, but current butlerd exposes
+// `Fetch.Collection.Games` (and returns the same paged result shape).
+const COLLECTION_GAMES_METHOD: &str = "Fetch.Collection.Games";
 
 fn store(paths: &DataPaths) -> CacheStore<'_> {
     CacheStore::new(paths, CACHE, None)
@@ -176,16 +180,20 @@ fn reconcile_entitlements(paths: &DataPaths, account: &Account) -> Result<()> {
 }
 
 fn refresh_snapshot(daemon: &mut crate::butler::Daemon, profile_id: i64) -> Result<Vec<Value>> {
+    refresh_snapshot_with(profile_id, |method, params| daemon.call(method, params))
+}
+
+fn refresh_snapshot_with(profile_id: i64, mut call: impl FnMut(&str, Value) -> Result<Value>) -> Result<Vec<Value>> {
     // Butler owns the API and cache semantics. Walk every cursor page, retry
     // stale pages with `fresh`, and only replace Heronite's collection cache
     // after the whole snapshot has arrived.
-    fetch_all_pages(daemon, "Fetch.ProfileOwnedKeys", profile_id, None)?;
-    let collections = fetch_all_pages(daemon, "Fetch.ProfileCollections", profile_id, None)?;
+    let _owned = fetch_all_pages_with(&mut call, "Fetch.ProfileOwnedKeys", profile_id, None)?;
+    let collections = fetch_all_pages_with(&mut call, "Fetch.ProfileCollections", profile_id, None)?;
     let mut snapshot = Vec::new();
     for collection in collections {
         let id = collection.get("id").and_then(Value::as_i64).context("butler returned an itch.io collection without an id")?;
         let title = collection.get("title").and_then(Value::as_str).unwrap_or_default().trim().to_string();
-        let games = fetch_all_pages(daemon, "Fetch.CollectionGames", profile_id, Some(id))?;
+        let games = fetch_all_pages_with(&mut call, COLLECTION_GAMES_METHOD, profile_id, Some(id))?;
         snapshot.push(json!({ "id": id, "title": title, "games": games }));
     }
     Ok(snapshot)
@@ -227,11 +235,16 @@ fn cached_collections_for(paths: &DataPaths, user_id: i64) -> Vec<Value> {
 
 /// Fetches all of a Butler listing's cursor pages, retrying any stale page
 /// once with a forced network refresh. `collection_id` is only used by
-/// `Fetch.CollectionGames`.
-fn fetch_all_pages(daemon: &mut crate::butler::Daemon, method: &str, profile_id: i64, collection_id: Option<i64>) -> Result<Vec<Value>> {
+/// `Fetch.Collection.Games`.
+fn fetch_all_pages_with(
+    call: &mut impl FnMut(&str, Value) -> Result<Value>,
+    method: &str,
+    profile_id: i64,
+    collection_id: Option<i64>,
+) -> Result<Vec<Value>> {
     const PAGE_LIMIT: usize = 100;
     const ITEM_LIMIT: usize = 100;
-    collect_pages(|params| daemon.call(method, params), profile_id, collection_id, ITEM_LIMIT, PAGE_LIMIT)
+    collect_pages(|params| call(method, params), profile_id, collection_id, ITEM_LIMIT, PAGE_LIMIT)
 }
 
 fn collect_pages(
@@ -530,6 +543,32 @@ mod tests {
         assert_eq!(requests[1]["fresh"], true);
         assert_eq!(requests[0]["collectionId"], 42);
         assert_eq!(requests[2]["cursor"], json!({ "page": 2 }));
+    }
+
+    #[test]
+    fn refresh_uses_the_supported_nested_collection_games_request() {
+        let requests = RefCell::new(Vec::new());
+        let snapshot = refresh_snapshot_with(7, |method, params| {
+            requests.borrow_mut().push((method.to_string(), params.clone()));
+            let items = match method {
+                "Fetch.ProfileOwnedKeys" => vec![],
+                "Fetch.ProfileCollections" => vec![json!({ "id": 42, "title": "Favorites" })],
+                COLLECTION_GAMES_METHOD => vec![json!({ "game": { "id": 55, "title": "Game" } })],
+                other => anyhow::bail!("Method '{other}' not found"),
+            };
+            Ok(json!({ "items": items }))
+        })
+        .unwrap();
+
+        assert_eq!(snapshot[0]["id"], 42);
+        assert_eq!(snapshot[0]["games"][0]["game"]["id"], 55);
+        let requests = requests.borrow();
+        assert_eq!(
+            requests.iter().map(|(method, _)| method.as_str()).collect::<Vec<_>>(),
+            ["Fetch.ProfileOwnedKeys", "Fetch.ProfileCollections", "Fetch.Collection.Games",]
+        );
+        assert_eq!(requests[2].1["collectionId"], 42);
+        assert_eq!(requests[2].1["profileId"], 7);
     }
 
     #[test]
