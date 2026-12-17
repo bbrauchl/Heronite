@@ -28,7 +28,8 @@ impl<K: StoreKind> PaletteCommands for StorePage<K> {
         let first = || logged_in.not().then(|| tr!("Log in to {store} first", store = name));
         let updates = s.store_updates_count(store);
         let name_of = state.account.name.clone();
-        let login_title = if store == Store::Itch && logged_in { tr!("Add itch.io account") } else { tr!("Log in to {store}", store = name) };
+        let login_title =
+            if store == Store::Itch && logged_in { tr!("Add itch.io account").to_string() } else { tr!("Log in to {store}", store = name) };
         let login_description = if store == Store::Itch && logged_in {
             tr!("Add another itch.io account with browser sign-in or an API key")
         } else if store == Store::Itch {
@@ -37,18 +38,13 @@ impl<K: StoreKind> PaletteCommands for StorePage<K> {
             tr!("Opens the login window")
         };
         let mut commands = vec![
-            PageCommand::new(
-                "login",
-                login_title,
-                login_description,
-                Icon::AccountCircle,
-            )
-            .keywords(keywords(store))
-            .disabled(if logged_in && store != Store::Itch {
-                Some(tr!("Already logged in"))
-            } else {
-                state.logging_in.then(|| tr!("Logging in..."))
-            }),
+            PageCommand::new("login", login_title, login_description, Icon::AccountCircle).keywords(keywords(store)).disabled(
+                if logged_in && store != Store::Itch {
+                    Some(tr!("Already logged in"))
+                } else {
+                    state.logging_in.then(|| tr!("Logging in..."))
+                },
+            ),
             PageCommand::new(
                 "refresh",
                 tr!("Refresh the {store} library", store = name),
