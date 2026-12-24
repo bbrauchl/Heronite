@@ -154,9 +154,42 @@ pub(crate) fn game_files(uploads: &[Value]) -> Vec<GameFile> {
     uploads.iter().filter_map(|u| game_file(u, cfg!(windows))).collect()
 }
 
-/// `Install.GetUploads`: the game and its files that are not installed yet.
-pub(crate) fn fetch(daemon: &mut Daemon, game_id: i64, profile_id: i64) -> Result<Value> {
-    daemon.call("Install.GetUploads", json!({ "gameId": game_id, "profileId": profile_id }))
+/// Scoped browser credentials can list uploads but cannot call the game
+/// details endpoint used by Install.GetUploads.
+pub(crate) fn fetch(paths: &DataPaths, daemon: &mut Daemon, game_id: i64, profile_id: i64) -> Result<Value> {
+    let reply = daemon.call("Install.GetUploads", json!({ "gameId": game_id, "profileId": profile_id }));
+    let err = match reply {
+        Ok(listing) => return Ok(listing),
+        Err(err) if missing_game_view(&err) => err,
+        Err(err) => return Err(err),
+    };
+
+    // Fetch.GameUploads and Install.PlanUpload route through the only saved
+    // profile. Keep the fallback unavailable for a multi-profile database.
+    if crate::user::profiles(daemon)? != [profile_id] {
+        return Err(err);
+    }
+    let account = db::account(paths).filter(|a| a.profile_id == profile_id).context("The itch.io sign-in changed")?;
+    let game = if let Some(game) = library::cached_collection_game(paths, account.user_id, game_id) {
+        game
+    } else {
+        daemon.call("Fetch.Game", json!({ "gameId": game_id, "fresh": false }))?["game"].clone()
+    };
+    anyhow::ensure!(game.get("id").and_then(Value::as_i64) == Some(game_id), "itch.io game metadata is not cached");
+    let result = daemon.call("Fetch.GameUploads", json!({ "gameId": game_id, "fresh": true, "compatible": false }))?;
+    let uploads = match result.get("uploads") {
+        Some(Value::Array(uploads)) => uploads.as_slice(),
+        Some(Value::Null) => &[],
+        _ => anyhow::bail!("Butler returned an invalid upload list"),
+    };
+    let installed: BTreeSet<i64> = caves_of(paths, game_id)?.into_iter().map(|cave| cave.upload_id).collect();
+    let available: Vec<_> = uploads.iter().filter(|upload| id_of(upload).is_some_and(|id| !installed.contains(&id))).collect();
+    Ok(json!({ "game": game, "uploads": [], "incompatibleUploads": available }))
+}
+
+fn missing_game_view(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<crate::butler::RpcError>()
+        .is_some_and(|e| e.message.contains("(403)") && e.message.contains("api key does not permit `game:view`"))
 }
 
 /// The files that can still be installed, the best one for this PC first (network).
@@ -164,7 +197,7 @@ pub fn available(paths: &DataPaths, app_name: &str) -> Result<Vec<GameFile>> {
     let game_id: i64 = app_name.parse().context("not an itch.io game")?;
     let butler = Butler::locate_or_install(paths)?;
     let (mut daemon, account) = library::signed_in(paths, &butler)?;
-    Ok(game_files(&candidates(&fetch(&mut daemon, game_id, account.profile_id)?, cfg!(windows))))
+    Ok(game_files(&candidates(&fetch(paths, &mut daemon, game_id, account.profile_id)?, cfg!(windows))))
 }
 
 /// The installed files, the one Play starts first. Reads the database, runs nothing.

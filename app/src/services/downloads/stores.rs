@@ -211,10 +211,62 @@ impl Downloads {
         .detach();
     }
 
+    /// Returns the browser URL and keeps the verifier in this process.
+    pub fn itch_begin_oauth(&mut self, client_id: &str) -> anyhow::Result<String> {
+        let request = heronite_itch::user::begin_oauth(client_id)?;
+        let url = request.url.clone();
+        self.itch_oauth = Some(request);
+        Ok(url)
+    }
+
+    pub fn itch_oauth_callback(&mut self, callback: heronite_itch::user::OAuthCallback, cx: &mut Context<Self>) {
+        let Some(request) = self.itch_oauth.as_ref() else { return };
+        if callback.state.as_deref() != Some(request.state.as_str()) || self.itch.logging_in {
+            return;
+        }
+        let Some(request) = self.itch_oauth.take() else { return };
+        self.itch.logging_in = true;
+        self.itch.last_error = None;
+        let paths = self.data_paths.clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let butler = Butler::locate_or_install(&paths)?;
+                    let account = heronite_itch::user::complete_oauth(&paths, &butler, &request, &callback)?;
+                    anyhow::Ok(account.name().to_owned())
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.itch.logging_in = false;
+                match result {
+                    Ok(name) => {
+                        this.itch.account.expired = false;
+                        this.store_reload_local(Store::Itch, cx);
+                        this.toast(cx, tr!("Logged in as {name}", name), false);
+                        this.emit(cx, DownloadsEvent::LibraryChanged);
+                        this.store_refresh(Store::Itch, false, false, cx);
+                    }
+                    Err(err) => {
+                        let msg = format!("{err:#}");
+                        this.itch.last_error = Some(msg.clone());
+                        this.toast(cx, msg, true);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Logs in with the code the login window returned or the user pasted (Amazon: after [`amazon_begin_login`](Self::amazon_begin_login)), then refreshes the library.
     pub fn store_login(&mut self, store: Store, input: String, cx: &mut Context<Self>) {
         if self.store(store).logging_in {
             return;
+        }
+        if store == Store::Itch {
+            self.itch_oauth = None;
         }
         let request = match store {
             Store::Gog | Store::Itch => None,
@@ -289,6 +341,12 @@ impl Downloads {
     }
 
     pub fn store_logout(&mut self, store: Store, cx: &mut Context<Self>) {
+        if store == Store::Itch {
+            if self.itch.logging_in {
+                return;
+            }
+            self.itch_oauth = None;
+        }
         let paths = self.data_paths.clone();
         cx.spawn(async move |this, cx| {
             let res = cx
@@ -367,6 +425,10 @@ impl Downloads {
                     }
                     Err(err) if online && heronite_epic::session::is_expired(&err) => this.mark_expired(Some(store), cx),
                     Err(err) => {
+                        if store == Store::Itch {
+                            this.store_reload_local(store, cx);
+                            this.emit(cx, DownloadsEvent::LibraryChanged);
+                        }
                         let msg = format!("{err:#}");
                         this.store_mut(store).last_error = Some(msg.clone());
                         let first = msg.lines().next().unwrap_or("").to_string();
