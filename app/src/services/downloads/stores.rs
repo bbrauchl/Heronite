@@ -266,8 +266,10 @@ impl Downloads {
 
     fn apply_local(&mut self, store: Store, local: Local) {
         let st = self.store_mut(store);
-        // The tool's files still hold the refused sign-in: it stays expired until the next login.
-        let expired = st.account.expired;
+        // itch.io persists connection state per identity. A successful browser
+        // login may have replaced the expired state since the last read.
+        // Other stores retain the refused sign-in in their tool's files.
+        let expired = store != Store::Itch && st.account.expired;
         st.account = local.account.unwrap_or_default();
         st.accounts = local.accounts;
         st.default_account_id = local.default_account_id;
