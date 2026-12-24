@@ -96,7 +96,10 @@ impl Downloads {
                 match element.status {
                     Some(DmStatus::Done) => {
                         self.auto_failed.remove(&element.params.app_name);
-                        let done = if install {
+                        let content_download = element.params.runner == "itch-content";
+                        let done = if content_download {
+                            tr!("{title}: additional download finished", title = title.clone())
+                        } else if install {
                             tr!("{title}: installation finished", title = title.clone())
                         } else {
                             tr!("{title}: update finished", title = title.clone())
@@ -105,13 +108,19 @@ impl Downloads {
                         if !crate::system::has_window(cx) {
                             crate::system::notify::send(
                                 title.clone(),
-                                if install { tr!("Installation finished") } else { tr!("Update finished") },
+                                if content_download {
+                                    tr!("Additional download finished")
+                                } else if install {
+                                    tr!("Installation finished")
+                                } else {
+                                    tr!("Update finished")
+                                },
                             );
                         }
                         self.progress.remove(&element.params.app_name);
                         self.emit(cx, DownloadsEvent::LibraryChanged);
                         self.reload_local(cx);
-                        if element.kind == ElementKind::Install {
+                        if element.kind == ElementKind::Install && element.params.runner != "itch-content" {
                             // Desktop / menu / Steam shortcuts from the General settings.
                             let runner = if element.params.runner.is_empty() { "legendary" } else { element.params.runner.as_str() };
                             crate::system::shortcuts::spawn_on_game_added(
@@ -515,6 +524,7 @@ impl Job for LazyJob {
             crate::services::extensions::STORE_RUNNER => {
                 crate::services::extensions::run_download_job(&paths, element, cancel, on_progress)
             }
+            "itch-content" => heronite_itch::ops::ItchJob { paths }.run(element, cancel, on_progress),
             _ => match Legendary::locate(&paths) {
                 Ok(legendary) => LegendaryJob { data_paths: paths, legendary }.run(element, cancel, on_progress),
                 Err(err) => failed(err),

@@ -915,6 +915,20 @@ mod tests {
         assert_eq!(listed(false, "delta"), ["d"], "the search still filters");
     }
 
+    fn itch_collection_names_are_not_mislabeled_as_steam_tags() {
+        let info = GameInfo {
+            runner: "itch".into(),
+            app_name: "1".into(),
+            extra: Some(serde_json::json!({"itchCollections": ["Backlog", "Favourites", "backlog"]})),
+            ..Default::default()
+        };
+        let facets = game_facets(&info, None);
+        let tags = facets[FacetKind::Tag.index()].iter().map(|f| f.value.as_str()).collect::<Vec<_>>();
+        assert!(tags.is_empty());
+        let details = crate::focus::Details::compute(&info, None, None, None, None);
+        assert_eq!(details.itch_collections, ["Backlog", "Favourites"]);
+    }
+
     #[test]
     fn sort_modes_follow_the_tie_breaks() {
         let games = vec![

@@ -121,6 +121,31 @@ impl SettingsPanel {
     pub(super) fn sandbox_tab(&mut self, cx: &mut Context<Self>) -> Div {
         let s = self.sandbox();
         let unavailable = self.sandbox_host.clone().flatten().filter(|_| s.enabled);
+        if self.facts().is_none() {
+            let card = rows().child(self.sandbox_switch(
+                "sandbox-default",
+                tr!("Sandbox games by default"),
+                tr!("New and existing games use this setting unless a game's own Sandbox setting overrides it."),
+                s.enabled,
+                false,
+                None,
+                None,
+                cx,
+            ));
+            return column()
+                .child(heading(tr!("Sandbox")))
+                .child(card.card())
+                .child(hint(tr!(
+                    "Steam launches games through its own client, so those games run outside Heronite's sandbox. Other supported launch types remain protected when sandboxing is enabled."
+                )));
+        }
+        if self.facts().is_some_and(|f| matches!(f.run_kind, RunKind::Steam | RunKind::SteamDirect)) {
+            return column()
+                .child(heading(tr!("Sandbox")))
+                .child(rows().child(hint(tr!(
+                    "Steam launches this game through its own client. Heronite cannot place that game process in its sandbox, so this launch runs outside Heronite's sandbox."
+                ))).card());
+        }
         let about = if self.facts().is_some_and(|f| f.run_kind == RunKind::Native) {
             tr!("This game runs without network access and without your real home folder. It sees the system read-only, its private home, the game folder read-only, the graphics card, display, sound and controllers.")
         } else {

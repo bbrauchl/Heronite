@@ -207,7 +207,7 @@ const INHERITED_KEYS_2: [&str; 5] = ["useGameMode", "battlEyeRuntime", "eacRunti
 // settings, `heronite_launch::gpu`), `heronitePreferSdl` and
 // `heroniteKeepAwake` are Heronite's. A game's `heroniteUmuId` is its own and
 // never inherited.
-const INHERITED_KEYS_3: [&str; 43] = [
+const INHERITED_KEYS_3: [&str; 44] = [
     "gamescope",
     "verboseLogs",
     "advertiseAvxForRosetta",
@@ -235,6 +235,7 @@ const INHERITED_KEYS_3: [&str; 43] = [
     "heroniteMakoOverlay",
     "heronitePreferSdl",
     "heroniteKeepAwake",
+    "heroniteSandbox",
     "heroniteGpuDevice",
     "heroniteGpuSmoothMotion",
     "heroniteGpuReflex",

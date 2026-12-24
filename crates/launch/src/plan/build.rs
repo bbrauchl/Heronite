@@ -39,6 +39,12 @@ pub fn build_plan_with_settings(
         // Heronite's sandbox. Keep them usable by default while still refusing explicit requests.
         effective_settings.sandbox.enabled = false;
     }
+    if meta.is_some_and(|m| m.launch_kind == "steam-uri") {
+        // Steam starts these games itself, outside Heronite's process tree.
+        // Its sandbox setting cannot constrain them, so don't reject the
+        // launch or imply that Heronite isolated the game.
+        effective_settings.sandbox.enabled = false;
+    }
     let settings = &effective_settings;
     // A store client starts these games, with the client's settings (its
     // sandbox and Wine) under what the game sets of the client's start

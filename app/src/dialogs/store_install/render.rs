@@ -4,7 +4,7 @@ use heronite_epic::util::file_size_local;
 use heronite_i18n::tr;
 use serde_json::Value;
 
-use super::{file_note, language_name, platform_name, text_of, StoreInstallDialog};
+use super::{install_platform_name, language_name, platform_name, text_of, Loaded, StoreInstallDialog};
 use crate::dialogs::DialogEvent;
 use crate::icons::Icon;
 use crate::services::downloads::Store;
@@ -13,6 +13,20 @@ use crate::ui::controls::{action_button, button, caption, card, checkbox, Button
 use crate::ui::dialog::{dialog, DialogProps};
 use crate::ui::fields::{choose_path, meta_text, path_field, select_field, select_menu_field, SelectOption};
 use crate::ui::icon;
+
+fn size_spinner() -> AnyElement {
+    let spinner = icon(Icon::FaSpinner, px(16.), theme::text_primary());
+    if !theme::animations() {
+        return spinner.into_any_element();
+    }
+    spinner
+        .with_animation(
+            "store-install-size-spinner",
+            Animation::new(std::time::Duration::from_secs(1)).repeat().with_max_fps(30.),
+            |element, t| element.with_transformation(Transformation::rotate(percentage(t))),
+        )
+        .into_any_element()
+}
 
 impl StoreInstallDialog {
     fn size_row(&self) -> Div {
@@ -27,11 +41,25 @@ impl StoreInstallDialog {
         };
         let mut row = div().flex().flex_wrap().gap_x(px(28.)).gap_y(px(6.));
         if self.info.is_some() {
-            row = row.child(cell(Icon::Download, tr!("Download size"), file_size_local(self.download_bytes()))).child(cell(
-                Icon::FaHardDrive,
-                tr!("Install size"),
-                file_size_local(self.disk_bytes()),
-            ));
+            let download_available = match &self.info {
+                Some(Loaded::Itch(info)) => info.download_available,
+                _ => true,
+            };
+            if download_available {
+                row = row.child(cell(Icon::Download, tr!("Download size"), file_size_local(self.download_bytes()))).child(cell(
+                    Icon::FaHardDrive,
+                    tr!("Install size"),
+                    file_size_local(self.disk_bytes()),
+                ));
+            } else {
+                row = row.child(
+                    div()
+                        .w_full()
+                        .text_size(px(13.))
+                        .text_color(theme::caution_text())
+                        .child(tr!("Butler cannot download this upload directly. Choose a local ZIP archive below.")),
+                );
+            }
         } else if let Some(err) = &self.info_error {
             row = row.child(
                 div().w_full().text_size(px(14.)).text_color(theme::danger_text()).child(err.lines().next().unwrap_or("").to_string()),
@@ -42,7 +70,7 @@ impl StoreInstallDialog {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(icon(Icon::FaSpinner, px(16.), theme::text_primary()))
+                    .child(size_spinner())
                     .child(div().text_size(px(13.)).text_color(theme::text_muted()).child(tr!("Getting download and install size..."))),
             );
         }
@@ -76,6 +104,31 @@ impl StoreInstallDialog {
     }
 
     fn choice_row(&mut self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.store == Store::Itch {
+            if self.platforms.len() < 2 {
+                return None;
+            }
+            let platforms: Vec<(SharedString, bool)> =
+                self.platforms.iter().map(|p| (install_platform_name(self.store, p).into(), *p == self.platform)).collect();
+            return Some(select_field(
+                "store-platform",
+                Some(tr!("Install as:")),
+                install_platform_name(self.store, &self.platform),
+                false,
+                self.platform_open,
+                platforms,
+                cx,
+                |this: &mut Self, _, cx| {
+                    this.platform_open = !this.platform_open;
+                    cx.notify();
+                },
+                |this: &mut Self, i, _, cx| {
+                    this.platform_open = false;
+                    this.set_platform(i, cx);
+                    cx.notify();
+                },
+            ));
+        }
         if self.store != Store::Gog {
             return None;
         }
@@ -135,6 +188,54 @@ impl StoreInstallDialog {
     }
 
     fn version_row(&mut self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.store == Store::Itch {
+            let Some(Loaded::Itch(info)) = &self.info else { return None };
+            if info.versions.is_empty() {
+                return None;
+            }
+            let selected = info.upload_id;
+            let versions = info.versions.clone();
+            let picked = versions.iter().position(|v| Some(v.upload_id) == selected).unwrap_or(0);
+            let options: Vec<SelectOption> = versions
+                .iter()
+                .enumerate()
+                .map(|(i, v)| SelectOption {
+                    label: v.label.clone().into(),
+                    selected: i == picked,
+                    note: Some(v.version.clone().into()),
+                    ..Default::default()
+                })
+                .collect();
+            let current = versions.get(picked).map(|v| format!("{} · {}", v.version, v.label)).unwrap_or_default();
+            let select = select_menu_field(
+                "itch-version",
+                Some(tr!("Version / download:")),
+                current,
+                versions.len() < 2,
+                self.build_open,
+                options,
+                None,
+                cx,
+                |this: &mut Self, _, cx| {
+                    this.build_open = !this.build_open;
+                    this.platform_open = false;
+                    cx.notify();
+                },
+                |this: &mut Self, i, _, cx| {
+                    this.build_open = false;
+                    this.set_itch_version(i, cx);
+                    cx.notify();
+                },
+            );
+            return Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(select)
+                    .child(meta_text(tr!("Each option is the latest build currently published for that itch.io download."))),
+            );
+        }
         if self.store != Store::Gog || self.builds.is_empty() {
             return None;
         }
@@ -182,54 +283,40 @@ impl StoreInstallDialog {
         Some(col)
     }
 
-    /// itch.io: which of the game's files to install, when it has several.
-    fn file_row(&mut self, cx: &mut Context<Self>) -> Option<Div> {
-        if self.files.len() < 2 {
+    fn archive_program_row(&mut self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.store != Store::Itch || self.archive_candidates.is_empty() {
             return None;
         }
-        let picked = self.file_index();
-        let options: Vec<SelectOption> = self
-            .files
+        let candidates = self.archive_candidates.clone();
+        let selected = self.archive_program.as_deref();
+        let picked = selected.and_then(|p| candidates.iter().position(|candidate| candidate == p)).unwrap_or(0);
+        let options: Vec<SelectOption> = candidates
             .iter()
             .enumerate()
-            .map(|(i, f)| SelectOption {
-                label: f.name.clone().into(),
-                selected: i == picked,
-                note: Some(file_note(f).into()),
-                ..Default::default()
-            })
+            .map(|(i, candidate)| SelectOption { label: candidate.clone().into(), selected: i == picked, ..Default::default() })
             .collect();
-        let current = self.files.get(picked).map(|f| f.name.clone()).unwrap_or_default();
         let select = select_menu_field(
-            "store-file",
-            Some(tr!("File:")),
-            current,
-            false,
-            self.file_open,
+            "itch-archive-program",
+            Some(tr!("Program to launch:")),
+            selected.unwrap_or("Choose a program").to_string(),
+            candidates.len() < 2,
+            self.archive_program_open,
             options,
             None,
             cx,
             |this: &mut Self, _, cx| {
-                this.file_open = !this.file_open;
-                this.wine_open = false;
+                this.archive_program_open = !this.archive_program_open;
+                this.build_open = false;
+                this.platform_open = false;
                 cx.notify();
             },
             |this: &mut Self, i, _, cx| {
-                this.file_open = false;
-                this.set_file(i, cx);
+                this.archive_program_open = false;
+                this.set_archive_program(i, cx);
                 cx.notify();
             },
         );
-        let mut col = div().flex().flex_col().gap(px(6.)).child(select);
-        if self.file_is_foreign() {
-            col = col.child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(theme::caution_text())
-                    .child(tr!("This file is for ARM processors: it does not run on this PC.")),
-            );
-        }
-        Some(col)
+        Some(div().flex().flex_col().gap(px(6.)).child(select))
     }
 
     fn dlc_list(&mut self, cx: &mut Context<Self>) -> Option<Div> {
@@ -361,7 +448,6 @@ impl StoreInstallDialog {
         let mut body = div().flex().flex_col().gap(px(14.));
         body = body.children(self.choice_row(cx));
         body = body.children(self.version_row(cx));
-        body = body.children(self.file_row(cx));
         body = body.child(self.size_row());
         let has = !text_of(&self.path, cx).is_empty();
         body = body.child(path_field(
@@ -378,6 +464,86 @@ impl StoreInstallDialog {
                 });
             }),
         ));
+        if self.store == Store::Itch {
+            let sources = vec![
+                (tr!("Download via itch.io API").into(), !self.itch_manual_file),
+                (tr!("Use a downloaded file").into(), self.itch_manual_file),
+            ];
+            body = body.child(select_field(
+                "itch-install-source",
+                Some(tr!("Install source:")),
+                if self.itch_manual_file { tr!("Use a downloaded file") } else { tr!("Download via itch.io API") },
+                false,
+                self.itch_source_open,
+                sources,
+                cx,
+                |this: &mut Self, _, cx| {
+                    this.itch_source_open = !this.itch_source_open;
+                    cx.notify();
+                },
+                |this: &mut Self, i, _, cx| this.set_itch_manual_file(i == 1, cx),
+            ));
+            if self.itch_manual_file {
+                body = body.child(path_field(
+                    "itch-local-archive",
+                    Some(tr!("Downloaded ZIP file")),
+                    &self.archive_path,
+                    !text_of(&self.archive_path, cx).trim().is_empty(),
+                    false,
+                    cx.listener(|_this, _, window, cx| {
+                        choose_path(window, cx, false, tr!("Select downloaded ZIP file"), |this: &mut Self, path, window, cx| {
+                            this.archive_path.update(cx, |s, cx| s.set_value(path.clone(), window, cx));
+                            this.load_archive_candidates(path, cx);
+                            cx.notify();
+                        });
+                    }),
+                ));
+                body = body.child(meta_text(tr!(
+                    "Choose a ZIP downloaded from the external file host. Heronite extracts it and associates the install with the selected itch.io version; it cannot verify the archive contents."
+                )));
+                body = body.children(self.archive_program_row(cx));
+                if let Some(error) = &self.archive_scan_error {
+                    body = body.child(meta_text(error.clone()));
+                } else if !text_of(&self.archive_path, cx).trim().is_empty() && !self.archive_scanned {
+                    body = body.child(meta_text(tr!("Inspecting the ZIP archive…")));
+                } else if !text_of(&self.archive_path, cx).trim().is_empty() && self.archive_candidates.is_empty() {
+                    body = body.child(meta_text(tr!("No likely launch program found; Butler will scan the extracted files.")));
+                }
+            }
+            if let Some(Loaded::Itch(info)) = &self.info {
+                if !info.additional_downloads.is_empty() {
+                    body = body.child(meta_text(tr!("Additional downloads")));
+                    body = body.child(meta_text(tr!(
+                        "Soundtracks, mods, books, source code, and other extras are downloaded separately. They are not installed as game versions."
+                    )));
+                    for upload in &info.additional_downloads {
+                        let description = format!("{} · {} · {}", upload.kind, upload.label, file_size_local(upload.size as f64));
+                        let row = div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(10.))
+                            .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(theme::text_primary()).child(description));
+                        let row = if upload.external {
+                            row.child(
+                                div().text_size(px(12.)).text_color(theme::text_muted()).child(tr!("External link; download on itch.io")),
+                            )
+                        } else {
+                            let upload = upload.clone();
+                            let id = format!("itch-additional-download-{}", upload.upload_id);
+                            row.child(action_button(
+                                id,
+                                ButtonKind::Glass,
+                                tr!("Download"),
+                                true,
+                                cx.listener(move |this, _, _, cx| this.queue_additional_download(upload.clone(), cx)),
+                            ))
+                        };
+                        body = body.child(row);
+                    }
+                }
+            }
+        }
         body = body.children(self.space_line());
         body.children(self.dlc_list(cx))
     }

@@ -5,7 +5,7 @@ use heronite_epic::util::file_size_local;
 use heronite_i18n::tr;
 
 use super::super::{text_of, DialogEvent};
-use super::{file_note, language_name, platform_name, StoreInstallDialog};
+use super::{install_platform_name, language_name, platform_name, Loaded, StoreInstallDialog};
 use crate::console::browser::{Browser, BrowserEvent, PickKind};
 use crate::console::kit::{self, u};
 use crate::console::list::{Outcome, Row, Value};
@@ -17,6 +17,9 @@ use crate::theme;
 impl StoreInstallDialog {
     fn install_rows(&self, rows: &mut Vec<Row>, cx: &App) {
         let sizes = match (&self.info, &self.info_error) {
+            (Some(Loaded::Itch(info)), _) if !info.download_available => {
+                tr!("Butler cannot download this upload. Choose a local ZIP archive.").into()
+            }
             (Some(_), _) => tr!(
                 "Download {download}  \u{b7}  On disk {disk}",
                 download = file_size_local(self.download_bytes()),
@@ -26,10 +29,74 @@ impl StoreInstallDialog {
             (None, None) => tr!("Getting the download and install size\u{2026}").into(),
         };
         rows.push(Row::info("sizes", tr!("Size"), sizes).icon(Icon::FaHardDrive));
-        if self.store == Store::Gog {
-            let names = self.platforms.iter().map(|p| SharedString::from(platform_name(p))).collect();
+        if matches!(self.store, Store::Gog | Store::Itch) {
+            let names = self.platforms.iter().map(|p| SharedString::from(install_platform_name(self.store, p))).collect();
             let index = self.platforms.iter().position(|p| *p == self.platform).unwrap_or(0);
             rows.push(Row::choice("platform", tr!("Platform"), names, index).icon(Icon::Memory).enabled(self.platforms.len() > 1));
+        }
+        if self.store == Store::Itch {
+            let source_names = vec![tr!("Download via itch.io API").into(), tr!("Use a downloaded file").into()];
+            rows.push(
+                Row::choice("itch-source", tr!("Install source"), source_names, usize::from(self.itch_manual_file)).icon(Icon::Download),
+            );
+            if let Some(Loaded::Itch(info)) = &self.info {
+                let names = info.versions.iter().map(|v| SharedString::from(format!("{} · {}", v.version, v.label))).collect();
+                let index = info.versions.iter().position(|v| Some(v.upload_id) == info.upload_id).unwrap_or(0);
+                rows.push(
+                    Row::choice("itch-version", tr!("Version / download"), names, index)
+                        .icon(Icon::Update)
+                        .enabled(info.versions.len() > 1),
+                );
+                for (index, upload) in info.additional_downloads.iter().enumerate() {
+                    rows.push(Row::info(format!("additional-info-{index}"), upload.kind.clone(), upload.label.clone()));
+                    if upload.external {
+                        rows.push(Row::info(
+                            format!("additional-external-{index}"),
+                            tr!("Additional download"),
+                            tr!("Download on itch.io"),
+                        ));
+                    } else {
+                        rows.push(
+                            Row::action(format!("additional-download-{index}"), tr!("Download additional content")).icon(Icon::Download),
+                        );
+                    }
+                }
+            }
+            if self.itch_manual_file {
+                rows.push(
+                    Row::info("archive", tr!("Downloaded ZIP file"), text_of(&self.archive_path, cx))
+                        .desc(tr!("Heronite associates the extracted files with the selected itch.io version")),
+                );
+                rows.push(Row::action("archive-pick", tr!("Choose downloaded ZIP file")).icon(Icon::FolderOpen));
+            }
+            if self.itch_manual_file && !text_of(&self.archive_path, cx).trim().is_empty() {
+                let note = self.archive_scan_error.as_deref().map(str::to_string).unwrap_or_else(|| {
+                    if !self.archive_scanned {
+                        tr!("Inspecting the ZIP archive…").to_string()
+                    } else if self.archive_candidates.is_empty() {
+                        tr!("No likely program found; Butler will scan after extraction.").to_string()
+                    } else {
+                        String::new()
+                    }
+                });
+                if !note.is_empty() {
+                    rows.push(Row::info("archive-scan", tr!("Archive"), note));
+                }
+            }
+            if self.itch_manual_file {
+                if self.archive_candidates.len() > 1 {
+                    let names = self.archive_candidates.iter().map(|p| SharedString::from(p.clone())).collect();
+                    let index =
+                        self.archive_program.as_ref().and_then(|p| self.archive_candidates.iter().position(|x| x == p)).unwrap_or(0);
+                    rows.push(Row::choice("archive-program", tr!("Program to launch"), names, index).icon(Icon::PlayArrow));
+                } else if self.archive_candidates.len() == 1 {
+                    rows.push(
+                        Row::info("archive-program", tr!("Program to launch"), self.archive_candidates[0].clone()).icon(Icon::PlayArrow),
+                    );
+                }
+            }
+        }
+        if self.store == Store::Gog {
             // Above the language: that row comes and goes while a build's info loads.
             if !self.builds.is_empty() {
                 let names = self
@@ -51,15 +118,6 @@ impl StoreInstallDialog {
                 let index = languages.iter().position(|l| *l == self.language).unwrap_or(0);
                 rows.push(Row::choice("language", tr!("Language"), names, index).icon(Icon::Language));
             }
-        }
-        if self.files.len() > 1 {
-            let names = self.files.iter().map(|f| SharedString::from(f.name.clone())).collect();
-            let note = if self.file_is_foreign() {
-                tr!("This file is for ARM processors: it does not run on this PC.").to_string()
-            } else {
-                self.files.get(self.file_index()).map(file_note).unwrap_or_default()
-            };
-            rows.push(Row::choice("file", tr!("File"), names, self.file_index()).icon(Icon::Update).desc(note));
         }
         rows.push(
             Row::text("path", tr!("Install folder"), text_of(&self.path, cx)).icon(Icon::FolderOpen).desc(
@@ -145,6 +203,24 @@ impl StoreInstallDialog {
         self.layer.open(&browser, sub);
     }
 
+    pub(super) fn pick_archive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let start = std::path::PathBuf::from(text_of(&self.archive_path, cx));
+        let start = start.as_os_str().is_empty().then_some(std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()));
+        let browser = cx
+            .new(|cx| Browser::new(tr!("Select local ZIP archive").to_string(), PickKind::File(vec!["zip".into()]), start.as_deref(), cx));
+        let sub = cx.subscribe_in(&browser, window, |this, _, ev: &BrowserEvent, window, cx| {
+            if let BrowserEvent::Picked(path) = ev {
+                let path = path.display().to_string();
+                this.archive_path.update(cx, |s, cx| s.set_value(path, window, cx));
+                let path = text_of(&this.archive_path, cx);
+                this.load_archive_candidates(path, cx);
+            }
+            this.layer.close();
+            cx.notify();
+        });
+        self.layer.open(&browser, sub);
+    }
+
     pub(super) fn render_console(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.console_rows(cx);
         let kicker = if self.importing() { tr!("Import game") } else { tr!("Install") };
@@ -193,7 +269,9 @@ impl PadTarget for StoreInstallDialog {
             Outcome::Changed(id, value) => match (id.as_ref(), value) {
                 ("platform", Value::Choice { index, .. }) => self.set_platform(index, cx),
                 ("build", Value::Choice { index, .. }) => self.set_build(index, cx),
-                ("file", Value::Choice { index, .. }) => self.set_file(index, cx),
+                ("itch-version", Value::Choice { index, .. }) => self.set_itch_version(index, cx),
+                ("itch-source", Value::Choice { index, .. }) => self.set_itch_manual_file(index == 1, cx),
+                ("archive-program", Value::Choice { index, .. }) => self.set_archive_program(index, cx),
                 ("language", Value::Choice { index, .. }) => {
                     if let Some(l) = self.languages().get(index).cloned() {
                         self.language = l;
@@ -212,6 +290,15 @@ impl PadTarget for StoreInstallDialog {
             Outcome::Activate(id) => match id.as_ref() {
                 "path" => self.pick_folder(self.path.clone(), tr!("Install folder"), window, cx),
                 "import-path" => self.pick_folder(self.import_path.clone(), tr!("Game folder"), window, cx),
+                "archive" | "archive-pick" => self.pick_archive(window, cx),
+                id if id.starts_with("additional-download-") => {
+                    let index = id.trim_start_matches("additional-download-").parse::<usize>().unwrap_or(usize::MAX);
+                    if let Some(Loaded::Itch(info)) = &self.info {
+                        if let Some(upload) = info.additional_downloads.get(index).cloned() {
+                            self.queue_additional_download(upload, cx);
+                        }
+                    }
+                }
                 "prefix" => self.pick_folder(self.prefix.clone(), tr!("Wine prefix"), window, cx),
                 "install" => self.install(cx),
                 "import" => self.import(cx),

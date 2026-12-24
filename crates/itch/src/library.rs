@@ -52,17 +52,27 @@ pub(crate) fn signed_in(paths: &DataPaths, butler: &Butler) -> Result<(Daemon, A
     Ok((daemon, account))
 }
 
-pub(crate) fn signed_in_for(paths: &DataPaths, butler: &Butler, account_id: &str) -> Result<(Daemon, Account)> {
+pub(crate) fn signed_in_for(paths: &DataPaths, butler: &Butler, account_id: &str, app_name: &str) -> Result<(Daemon, Account)> {
     let account = db::accounts(paths)
         .into_iter()
         .find(|a| a.user_id.to_string() == account_id)
         .ok_or_else(|| anyhow!(SessionExpired).context("the selected itch.io account is disconnected"))?;
     let identity = StoreAccountRef::new(Provider::Itch, account.user_id.to_string())?;
-    let authorized = AccountStore::load(paths)?
-        .entitlements
-        .iter()
-        .any(|e| e.account == identity && e.release_id.starts_with("itch/") && e.freshness == Freshness::Current && e.available);
-    anyhow::ensure!(authorized, "the selected itch.io account has no current verified access; refresh its library first");
+    let has_entitlement = AccountStore::load(paths)?.entitlements.iter().any(|e| {
+        e.account == identity
+            && e.release_id == format!("itch/{app_name}")
+            && e.freshness == Freshness::Current
+            && e.available
+            && matches!(e.access, AccessKind::Owned | AccessKind::Shared | AccessKind::Subscription | AccessKind::Free)
+    });
+    // A collection entry is discovery evidence, not a license. It permits us
+    // to ask Butler to validate access for this exact profile; Install.Plan is
+    // the provider check before Heronite queues any download.
+    let can_validate_collection_item = app_name.parse::<i64>().ok().is_some_and(|game_id| has_cached_collection_game(paths, game_id));
+    anyhow::ensure!(
+        has_entitlement || can_validate_collection_item,
+        "the selected itch.io account has no current verified access; refresh its library first"
+    );
     let mut daemon = butler.start(paths)?;
     if let Err(err) = daemon.call("Profile.UseSavedLogin", json!({ "profileId": account.profile_id })) {
         crate::user::mark_expired(paths, &account)?;
@@ -73,6 +83,7 @@ pub(crate) fn signed_in_for(paths: &DataPaths, butler: &Butler, account_id: &str
 
 pub(crate) fn account_for_game(paths: &DataPaths, app_name: &str, explicit: Option<&str>) -> Result<String> {
     let store = AccountStore::load(paths)?;
+    let collection_item = app_name.parse::<i64>().ok().is_some_and(|game_id| has_cached_collection_game(paths, game_id));
     if let Some(id) = explicit {
         let identity = StoreAccountRef::new(Provider::Itch, id.to_string())?;
         let eligible = store.entitlements.iter().any(|e| {
@@ -82,11 +93,11 @@ pub(crate) fn account_for_game(paths: &DataPaths, app_name: &str, explicit: Opti
                 && e.freshness == Freshness::Current
                 && matches!(e.access, AccessKind::Owned | AccessKind::Shared | AccessKind::Subscription | AccessKind::Free)
         });
-        anyhow::ensure!(eligible, "the selected itch.io account has no current verified access to this game");
         anyhow::ensure!(
             store.accounts.iter().any(|a| a.identity == identity && a.connection == ConnectionState::Connected),
             "the selected itch.io account is disconnected"
         );
+        anyhow::ensure!(eligible || collection_item, "the selected itch.io account has no current verified access to this game");
         return Ok(id.to_string());
     }
     match store.resolve(&format!("itch/{app_name}"), Provider::Itch) {
@@ -96,9 +107,43 @@ pub(crate) fn account_for_game(paths: &DataPaths, app_name: &str, explicit: Opti
         }
         heronite_data::storefront_accounts::Resolution::Unavailable(_) => anyhow::bail!("the selected itch.io account is unavailable"),
         heronite_data::storefront_accounts::Resolution::NoEligibleAccount => {
-            anyhow::bail!("no connected itch.io account has verified current access; refresh the library or reconnect")
+            anyhow::ensure!(collection_item, "no connected itch.io account has verified current access; refresh the library or reconnect");
+            let connected: Vec<_> = db::accounts(paths)
+                .into_iter()
+                .filter(|a| {
+                    store.accounts.iter().any(|saved| {
+                        saved.identity.account_id == a.user_id.to_string()
+                            && saved.identity.provider == Provider::Itch
+                            && saved.connection == ConnectionState::Connected
+                    })
+                })
+                .collect();
+            if let Some(default) = store.defaults.get(&Provider::Itch) {
+                anyhow::ensure!(
+                    connected.iter().any(|a| a.user_id.to_string() == default.account_id),
+                    "the default itch.io account is unavailable; choose a connected account before validating this collection item"
+                );
+                Ok(default.account_id.clone())
+            } else if connected.len() == 1 {
+                Ok(connected[0].user_id.to_string())
+            } else if connected.is_empty() {
+                anyhow::bail!("no connected itch.io account can validate this collection item")
+            } else {
+                anyhow::bail!("choose a default itch.io account before validating this collection item")
+            }
         }
     }
+}
+
+fn has_cached_collection_game(paths: &DataPaths, game_id: i64) -> bool {
+    db::accounts(paths).iter().any(|account| {
+        cached_collections_for(paths, account.user_id).iter().any(|collection| {
+            collection
+                .get("games")
+                .and_then(Value::as_array)
+                .is_some_and(|games| games.iter().any(|entry| entry.pointer("/game/id").and_then(Value::as_i64) == Some(game_id)))
+        })
+    })
 }
 
 /// Refreshes every saved itch.io identity independently, then rebuilds the
@@ -138,7 +183,13 @@ pub fn refresh_account(paths: &DataPaths, butler: &Butler, profile_id: i64) -> R
     mark_sync_incomplete(paths, Some(account.user_id))?;
     let result = refresh_snapshot(&mut daemon, account.profile_id);
     match result {
-        Ok(snapshot) => {
+        Ok((owned_key_count, snapshot)) => {
+            let collection_game_count: usize =
+                snapshot.iter().filter_map(|collection| collection.get("games").and_then(Value::as_array)).map(Vec::len).sum();
+            log::info!(
+                "itch: account refresh completed: {owned_key_count} owned keys, {} collections, {collection_game_count} collection entries",
+                snapshot.len()
+            );
             drop(daemon);
             save_collections(paths, account.user_id, true, snapshot)?;
             reconcile_entitlements(paths, &account)?;
@@ -179,15 +230,15 @@ fn reconcile_entitlements(paths: &DataPaths, account: &Account) -> Result<()> {
     crate::user::remember_with_state(paths, account, SyncState::Complete, true)
 }
 
-fn refresh_snapshot(daemon: &mut crate::butler::Daemon, profile_id: i64) -> Result<Vec<Value>> {
+fn refresh_snapshot(daemon: &mut crate::butler::Daemon, profile_id: i64) -> Result<(usize, Vec<Value>)> {
     refresh_snapshot_with(profile_id, |method, params| daemon.call(method, params))
 }
 
-fn refresh_snapshot_with(profile_id: i64, mut call: impl FnMut(&str, Value) -> Result<Value>) -> Result<Vec<Value>> {
+fn refresh_snapshot_with(profile_id: i64, mut call: impl FnMut(&str, Value) -> Result<Value>) -> Result<(usize, Vec<Value>)> {
     // Butler owns the API and cache semantics. Walk every cursor page, retry
     // stale pages with `fresh`, and only replace Heronite's collection cache
     // after the whole snapshot has arrived.
-    let _owned = fetch_all_pages_with(&mut call, "Fetch.ProfileOwnedKeys", profile_id, None)?;
+    let owned = fetch_all_pages_with(&mut call, "Fetch.ProfileOwnedKeys", profile_id, None)?;
     let collections = fetch_all_pages_with(&mut call, "Fetch.ProfileCollections", profile_id, None)?;
     let mut snapshot = Vec::new();
     for collection in collections {
@@ -197,7 +248,7 @@ fn refresh_snapshot_with(profile_id: i64, mut call: impl FnMut(&str, Value) -> R
             .map_err(|err| collection_games_error(id, err))?;
         snapshot.push(json!({ "id": id, "title": title, "games": games }));
     }
-    Ok(snapshot)
+    Ok((owned.len(), snapshot))
 }
 
 fn collection_games_error(collection_id: i64, err: anyhow::Error) -> anyhow::Error {
@@ -351,8 +402,9 @@ fn build(paths: &DataPaths) -> Result<Vec<Value>> {
             games.push(game);
         }
     }
-    let collections = cached_collections(paths);
+    let collections = cached_collections(paths, &accounts);
     let mut members: HashMap<i64, Vec<String>> = HashMap::new();
+    let mut collection_games = Vec::new();
     for collection in &collections {
         let Some(title) = collection.get("title").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else { continue };
         let Some(list) = collection.get("games").and_then(Value::as_array) else { continue };
@@ -363,8 +415,17 @@ fn build(paths: &DataPaths) -> Result<Vec<Value>> {
             if !target.iter().any(|name| name.eq_ignore_ascii_case(title)) {
                 target.push(title.to_string());
             }
+            if !games.iter().any(|g| g.id == id) && !collection_games.iter().any(|g: &Owned| g.id == id) {
+                if let Some(game) = collection_game(game) {
+                    collection_games.push(game);
+                }
+            }
         }
     }
+    // Collection membership is a discovery source, not proof of a license.
+    // Include native-platform entries so the user can see their collections,
+    // while preserving an empty entitlement list for collection-only games.
+    games.extend(collection_games);
     games.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()).then(a.id.cmp(&b.id)));
     Ok(games
         .iter()
@@ -382,6 +443,9 @@ fn build(paths: &DataPaths) -> Result<Vec<Value>> {
                 .iter()
                 .map(|(id, name)| json!({ "accountId": id, "accountName": name, "access": "owned" }))
                 .collect::<Vec<_>>());
+            if owners.is_empty() && members.contains_key(&g.id) {
+                info["extra"]["itchAccess"] = json!("collection_only");
+            }
             let selected = AccountStore::load(paths).ok().and_then(|store| store.defaults.get(&Provider::Itch).cloned());
             let account_id = owners.iter().find(|(id, _)| selected.as_ref().is_some_and(|s| s.account_id == *id)).map(|(id, _)| id.clone());
             if let Some(id) = account_id {
@@ -402,19 +466,54 @@ fn instant(raw: &str) -> Option<String> {
     }
 }
 
-fn cached_collections(paths: &DataPaths) -> Vec<Value> {
+fn collection_game(game: &Value) -> Option<Owned> {
+    let id = game.get("id")?.as_i64()?;
+    let text = |camel: &str, snake: &str| {
+        game.get(camel).or_else(|| game.get(snake)).and_then(Value::as_str).unwrap_or_default().trim().to_string()
+    };
+    let classification = game.get("classification").and_then(Value::as_str).unwrap_or("game");
+    if !matches!(classification, "game" | "tool") {
+        return None;
+    }
+    // butlerd serializes API game fields as camelCase. Platform support is in
+    // `platforms` and `scannedPlatforms`, not the itch HTTP API's `traits`.
+    let has_platform = |platform: &str| {
+        let declared = game.get("platforms").and_then(|platforms| platforms.get(platform)).is_some_and(|value| match value {
+            Value::String(s) => !s.trim().is_empty(),
+            Value::Bool(enabled) => *enabled,
+            Value::Null => false,
+            _ => true,
+        });
+        let scanned = game.get("scannedPlatforms").or_else(|| game.get("scanned_platforms")).and_then(Value::as_array);
+        declared
+            || scanned.is_some_and(|items| {
+                items.iter().filter_map(Value::as_str).any(|item| item == platform || item.starts_with(&format!("{platform}-")))
+            })
+    };
+    Some(Owned {
+        id,
+        title: text("title", "title"),
+        url: text("url", "url"),
+        cover: text("coverUrl", "cover_url"),
+        short_text: text("shortText", "short_text"),
+        windows: has_platform("windows"),
+        linux: has_platform("linux"),
+    })
+}
+
+fn cached_collections(paths: &DataPaths, accounts: &[Account]) -> Vec<Value> {
     let value = json_store::read_value(&paths.itch_collections()).unwrap_or(Value::Null);
-    let mut result: Vec<Value> = value
-        .get("accounts")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flat_map(|a| a.values())
-        .filter_map(|a| a.get("collections").and_then(Value::as_array))
-        .flatten()
-        .cloned()
-        .collect();
-    if result.is_empty() {
-        result = value.get("collections").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut result = Vec::new();
+    for account in accounts {
+        let collections =
+            value.pointer(&format!("/accounts/{}/collections", account.user_id)).and_then(Value::as_array).cloned().or_else(|| {
+                (value.get("userId").and_then(Value::as_i64) == Some(account.user_id))
+                    .then(|| value.get("collections").and_then(Value::as_array).cloned())
+                    .flatten()
+            });
+        if let Some(collections) = collections {
+            result.extend(collections);
+        }
     }
     result
 }
@@ -571,8 +670,9 @@ mod tests {
         })
         .unwrap();
 
-        assert_eq!(snapshot[0]["id"], 42);
-        assert_eq!(snapshot[0]["games"][0]["game"]["id"], 55);
+        assert_eq!(snapshot.0, 0);
+        assert_eq!(snapshot.1[0]["id"], 42);
+        assert_eq!(snapshot.1[0]["games"][0]["game"]["id"], 55);
         let requests = requests.borrow();
         assert_eq!(
             requests.iter().map(|(method, _)| method.as_str()).collect::<Vec<_>>(),
@@ -615,6 +715,31 @@ mod tests {
     }
 
     #[test]
+    fn collection_items_resolve_to_the_default_for_butler_validation_without_claiming_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = DataPaths::at(dir.path());
+        let conn = library(&paths);
+        conn.execute_batch(
+            "INSERT INTO profiles (id, api_key, user_id) VALUES (7, 'key-a', 7);
+             INSERT INTO users (id, username, display_name) VALUES (7, 'heron', 'Heron');",
+        )
+        .unwrap();
+        let account = db::account_for_profile(&paths, 7).unwrap();
+        crate::user::remember(&paths, &account).unwrap();
+        json_store::write(
+            &paths.itch_collections(),
+            &json!({ "userId": 7, "complete": true, "collections": [{ "title": "Wishlist", "games": [{ "game": { "id": 55 } }] }] }),
+        )
+        .unwrap();
+
+        assert_eq!(account_for_game(&paths, "55", None).unwrap(), "7");
+        assert_eq!(account_for_game(&paths, "55", Some("7")).unwrap(), "7");
+        assert!(account_for_game(&paths, "56", None).is_err(), "collection membership is required before provider validation");
+        assert!(account_for_game(&paths, "55", Some("8")).is_err(), "a disconnected identity is never substituted");
+        assert!(AccountStore::load(&paths).unwrap().entitlements.is_empty(), "selection must not invent an entitlement");
+    }
+
+    #[test]
     fn owned_games_with_their_installs_become_the_library() {
         let dir = tempfile::tempdir().unwrap();
         let paths = DataPaths::at(dir.path());
@@ -640,19 +765,19 @@ mod tests {
 
         json_store::write(
             &paths.itch_collections(),
-            &json!({ "collections": [
+            &json!({ "userId": 7, "complete": true, "collections": [
                 { "id": 1, "title": "Favourites", "games": [
-                    { "game": { "id": 10, "title": "Celeste Classic", "url": "https://maddy.itch.io/celeste", "cover_url": "https://img.itch.zone/c.png", "classification": "game", "traits": ["p_linux", "p_windows"] } },
-                    { "game": { "id": 50, "title": "Collection Only", "url": "https://author.itch.io/collection-only", "classification": "game", "traits": ["p_linux"] } }
+                    { "game": { "id": 10, "title": "Celeste Classic", "url": "https://maddy.itch.io/celeste", "coverUrl": "https://img.itch.zone/c.png", "classification": "game", "platforms": { "linux": "all", "windows": "all" } } },
+                    { "game": { "id": 50, "title": "Collection Only", "url": "https://author.itch.io/collection-only", "coverUrl": "https://img.itch.zone/collection.png", "shortText": "A listed game", "classification": "game", "scannedPlatforms": ["linux-amd64"] } }
                 ] },
                 { "id": 2, "title": "Backlog", "games": [
-                    { "game": { "id": 10, "title": "Celeste Classic", "url": "https://maddy.itch.io/celeste", "classification": "game", "traits": ["p_linux", "p_windows"] } },
-                    { "game": { "id": 50, "title": "Collection Only", "url": "https://author.itch.io/collection-only", "classification": "game", "traits": ["p_linux"] } }
+                    { "game": { "id": 10, "title": "Celeste Classic", "url": "https://maddy.itch.io/celeste", "classification": "game", "platforms": { "linux": "all", "windows": "all" } } },
+                    { "game": { "id": 50, "title": "Collection Only", "url": "https://author.itch.io/collection-only", "coverUrl": "https://img.itch.zone/collection.png", "shortText": "A listed game", "classification": "game", "scannedPlatforms": ["linux-amd64"] } }
                 ] }
             ] }),
         )
         .unwrap();
-        let expected: &[&str] = &["Celeste Classic", "Linux Only", "Penguin: Story"];
+        let expected: &[&str] = &["Celeste Classic", "Collection Only", "Linux Only", "Penguin: Story"];
         assert_eq!(write_library(&paths).unwrap(), expected.len());
         let raw = json_store::read_value(&paths.itch_library()).unwrap();
         assert!(raw["__timestamp"]["library"].is_string(), "the Collection reads a library only with its timestamp");
@@ -666,9 +791,18 @@ mod tests {
         assert_eq!(celeste["art_cover"], "https://img.itch.zone/c.png");
         assert_eq!(celeste["extra"]["storeUrl"], "https://maddy.itch.io/celeste");
         assert_eq!(celeste["extra"]["itchCollections"], json!(["Favourites", "Backlog"]));
+        assert_eq!(celeste["extra"]["itchEntitlements"].as_array().unwrap().len(), 1);
         assert_eq!(celeste["folder_name"], "celeste", "the folder butler makes");
         assert_eq!(celeste["is_linux_native"], !cfg!(windows));
         assert_eq!(celeste["acquired"], "2019-03-07T12:34:56Z", "its first key");
+
+        let collection_only = list.iter().find(|g| g["app_name"] == "50").unwrap();
+        assert_eq!(collection_only["extra"]["itchCollections"], json!(["Favourites", "Backlog"]));
+        assert_eq!(collection_only["extra"]["itchEntitlements"], json!([]));
+        assert_eq!(collection_only["extra"]["itchAccess"], "collection_only");
+        assert_eq!(collection_only["art_cover"], "https://img.itch.zone/collection.png");
+        assert_eq!(collection_only["description"], "A listed game");
+        assert_eq!(collection_only["is_linux_native"], !cfg!(windows));
 
         let penguin = list.iter().find(|g| g["app_name"] == "20").unwrap();
         assert_eq!(penguin["is_installed"], true);
