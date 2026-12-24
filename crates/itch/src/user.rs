@@ -15,15 +15,9 @@ use crate::library;
 /// Where the user makes an API key.
 pub const KEYS_URL: &str = "https://itch.io/user/settings/api-keys";
 pub const OAUTH_REDIRECT_URI: &str = "heronite://itch-auth";
-/// Third-party OAuth scopes accepted by itch.io for Heronite's registered
-/// client. The official itch app's special `itch` scope is first-party-only;
-/// `collection:view` is required by the server API but is rejected by OAuth.
-/// Use a user-generated API key for collection-game sync instead.
-pub const OAUTH_SCOPES: &str = "profile:me profile:owned profile:collections game:view:uploads";
-/// Opt-in experiment for requesting itch.io's documented write scope.
-const EXPERIMENT_COLLECTION_EDIT_ENV: &str = "HERONITE_ITCH_EXPERIMENT_COLLECTION_EDIT";
-/// Opt-in experiment for requesting the server API's read scope via OAuth.
-const EXPERIMENT_COLLECTION_VIEW_ENV: &str = "HERONITE_ITCH_EXPERIMENT_COLLECTION_VIEW";
+/// Read-only scopes for account, owned games, collections and downloads.
+/// Existing tokens must be reauthorized to obtain newly requested scopes.
+pub const OAUTH_SCOPES: &str = "profile:me profile:owned profile:collections collection:view game:view:uploads";
 /// Public OAuth app ID registered for [`OAUTH_REDIRECT_URI`].
 pub const DEFAULT_OAUTH_CLIENT_ID: &str = "3899a25f2bf2425068c7cdacacf9c58e";
 
@@ -53,21 +47,7 @@ pub fn oauth_client_id() -> Option<String> {
 
 /// Creates itch.io's official OAuth 2.0 Authorization Code + PKCE request.
 pub fn begin_oauth(client_id: &str) -> Result<OAuthLoginRequest> {
-    let edit_experiment = std::env::var(EXPERIMENT_COLLECTION_EDIT_ENV).is_ok_and(|value| value == "1");
-    let view_experiment = std::env::var(EXPERIMENT_COLLECTION_VIEW_ENV).is_ok_and(|value| value == "1");
-    let scopes = requested_oauth_scopes(view_experiment, edit_experiment);
-    begin_oauth_with_scopes(client_id, &scopes)
-}
-
-fn requested_oauth_scopes(collection_view_experiment: bool, collection_edit_experiment: bool) -> String {
-    let mut scopes = OAUTH_SCOPES.to_string();
-    if collection_view_experiment {
-        scopes.push_str(" collection:view");
-    }
-    if collection_edit_experiment {
-        scopes.push_str(" collection:edit");
-    }
-    scopes
+    begin_oauth_with_scopes(client_id, OAUTH_SCOPES)
 }
 
 fn begin_oauth_with_scopes(client_id: &str, scopes: &str) -> Result<OAuthLoginRequest> {
@@ -273,36 +253,13 @@ mod tests {
         assert_eq!(url.path(), "/user/oauth");
         assert_eq!(query["client_id"], "public-client-123");
         assert_eq!(query["scope"], OAUTH_SCOPES);
-        assert!(!query["scope"].split_whitespace().any(|scope| scope == "collection:view"));
+        assert!(query["scope"].split_whitespace().any(|scope| scope == "collection:view"));
+        assert!(!query["scope"].split_whitespace().any(|scope| scope == "collection:edit"));
         assert_eq!(query["redirect_uri"], OAUTH_REDIRECT_URI);
         assert_eq!(query["code_challenge_method"], "S256");
         assert_eq!(query["code_challenge"], challenge);
         assert_eq!(query["state"], request.state);
         assert_ne!(request.verifier, request.state);
-    }
-
-    #[test]
-    fn collection_edit_experiment_only_adds_the_opt_in_write_scope() {
-        assert_eq!(requested_oauth_scopes(false, false), OAUTH_SCOPES);
-        let scopes = requested_oauth_scopes(false, true);
-        assert!(scopes.ends_with(" collection:edit"));
-        assert!(!scopes.contains("collection:view"));
-
-        let request = begin_oauth_with_scopes("public-client-123", &scopes).unwrap();
-        let query: std::collections::HashMap<_, _> = Url::parse(&request.url).unwrap().query_pairs().into_owned().collect();
-        assert_eq!(query["scope"], scopes);
-    }
-
-    #[test]
-    fn collection_view_experiment_adds_only_the_api_read_scope() {
-        assert_eq!(requested_oauth_scopes(false, false), OAUTH_SCOPES);
-        let scopes = requested_oauth_scopes(true, false);
-        assert!(scopes.ends_with(" collection:view"));
-        assert!(!scopes.contains("collection:edit"));
-
-        let request = begin_oauth_with_scopes("public-client-123", &scopes).unwrap();
-        let query: std::collections::HashMap<_, _> = Url::parse(&request.url).unwrap().query_pairs().into_owned().collect();
-        assert_eq!(query["scope"], scopes);
     }
 
     #[test]

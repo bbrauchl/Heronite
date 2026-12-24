@@ -394,3 +394,10 @@ mod tests {
         assert!(other.use_game_mode);
     }
 }
+
+/// Legacy launch tests exercise command construction without a host sandbox.
+#[cfg(test)]
+pub(crate) fn legacy_test_settings(mut map: JsonMap, home: &str) -> GameSettings {
+    map.entry("heroniteSandbox").or_insert_with(|| serde_json::json!({"enabled": false}));
+    GameSettings::from_map(&map, home)
+}

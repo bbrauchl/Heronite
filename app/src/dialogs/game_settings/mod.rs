@@ -472,4 +472,3 @@ impl Render for GameSettingsDialog {
 const DRAWER_ID: &str = "collection-game-settings";
 /// The least width the menu keeps a column of its own in.
 const MENU_MIN_W: f32 = 640.;
-

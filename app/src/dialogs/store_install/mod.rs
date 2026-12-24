@@ -12,6 +12,7 @@ use heronite_epic::util::{file_size, remove_special_characters};
 use heronite_gog::cmd::Gogdl;
 use heronite_gog::info::{Build, Dlc, InstallInfo as GogInfo};
 use heronite_i18n::{tr, Lang};
+use heronite_itch::files::{GameFile, System};
 use heronite_wine::WineInstallation;
 use serde_json::Value;
 
@@ -130,6 +131,33 @@ fn language_name(code: &str) -> String {
     name.to_string()
 }
 
+/// What tells an itch.io file from the game's others: its version, system and size, and whether it runs here.
+pub fn file_note(file: &GameFile) -> String {
+    let system = match file.system {
+        Some(System::Linux) => "Linux",
+        Some(System::Windows) => "Windows",
+        None => tr!("System not given"),
+    };
+    let mut parts: Vec<String> = file.version.iter().cloned().collect();
+    parts.push(system.to_string());
+    if file.foreign {
+        parts.push("ARM".into());
+    }
+    if file.demo {
+        parts.push(tr!("Demo").into());
+    }
+    parts.push(heronite_epic::util::file_size_local(file.size as f64));
+    parts.join(" \u{b7} ")
+}
+
+fn platform_name(platform: &str) -> &'static str {
+    if platform.eq_ignore_ascii_case("linux") {
+        "Linux"
+    } else {
+        "Windows"
+    }
+}
+
 fn install_platform_name(store: Store, platform: &str) -> String {
     if store == Store::Itch && platform.eq_ignore_ascii_case("windows") {
         tr!("Windows (Wine/Proton)").to_string()
@@ -206,7 +234,7 @@ impl StoreInstallDialog {
             builds: Vec::new(),
             build: None,
             build_open: false,
-            itch_upload_id: None,
+            itch_upload_id: file,
             itch_manual_file: false,
             itch_source_open: false,
             archive_program: None,
@@ -299,7 +327,9 @@ impl StoreInstallDialog {
                             let nile = Nile::locate_or_install(&data_paths)?;
                             heronite_amazon::info::install_info(&data_paths, &nile, &app).map(Loaded::Amazon)
                         }
-                        Store::Itch => heronite_itch::ops::install_info_for_upload(&data_paths, &app, &platform, upload_id).map(Loaded::Itch),
+                        Store::Itch => {
+                            heronite_itch::ops::install_info_for_upload(&data_paths, &app, &platform, upload_id).map(Loaded::Itch)
+                        }
                     }
                 })
                 .await;
@@ -332,8 +362,8 @@ impl StoreInstallDialog {
         }
         if let Loaded::Itch(i) = &loaded {
             // The file has a system: the Wine choices show for a Windows one.
-            self.platform = if i.windows { "Windows" } else { "linux" }.into();
-            self.platforms = vec![self.platform.clone()];
+            self.platform = i.platform.clone();
+            self.platforms = if i.platforms.is_empty() { vec![self.platform.clone()] } else { i.platforms.clone() };
             self.itch_upload_id = i.upload_id;
             self.itch_manual_file = !i.download_available;
         }
@@ -479,6 +509,7 @@ impl StoreInstallDialog {
             wine_version: None,
             ignore_free_space: false,
             build: None,
+            upload: Some(upload.upload_id),
         };
         services::downloads(cx).update(cx, |downloads, cx| downloads.queue_install(req, cx));
     }

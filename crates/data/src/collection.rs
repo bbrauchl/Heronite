@@ -915,6 +915,7 @@ mod tests {
         assert_eq!(listed(false, "delta"), ["d"], "the search still filters");
     }
 
+    #[test]
     fn itch_collection_names_are_not_mislabeled_as_steam_tags() {
         let info = GameInfo {
             runner: "itch".into(),
@@ -923,8 +924,7 @@ mod tests {
             ..Default::default()
         };
         let facets = game_facets(&info, None);
-        let tags = facets[FacetKind::Tag.index()].iter().map(|f| f.value.as_str()).collect::<Vec<_>>();
-        assert!(tags.is_empty());
+        assert!(facets[FacetKind::Tag.index()].is_empty());
         let details = crate::focus::Details::compute(&info, None, None, None, None);
         assert_eq!(details.itch_collections, ["Backlog", "Favourites"]);
     }

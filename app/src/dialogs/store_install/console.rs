@@ -5,7 +5,7 @@ use heronite_epic::util::file_size_local;
 use heronite_i18n::tr;
 
 use super::super::{text_of, DialogEvent};
-use super::{install_platform_name, language_name, platform_name, Loaded, StoreInstallDialog};
+use super::{install_platform_name, language_name, Loaded, StoreInstallDialog};
 use crate::console::browser::{Browser, BrowserEvent, PickKind};
 use crate::console::kit::{self, u};
 use crate::console::list::{Outcome, Row, Value};

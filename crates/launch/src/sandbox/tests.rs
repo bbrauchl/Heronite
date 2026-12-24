@@ -319,12 +319,12 @@ fn read_only_custom_parent_may_contain_the_game_but_writable_parent_may_not() {
 
 #[cfg(unix)]
 #[test]
-fn a_game_that_cannot_be_put_in_the_sandbox_does_not_start() {
+fn steam_launch_is_explicitly_outside_the_sandbox() {
     let linux = settings(json!({KEY: {"enabled": true}}));
     let m = LocalGameMeta { launch_kind: "steam-uri".into(), steam_app_id: Some("70".into()), ..meta() };
     let p = probe().with_bin("steam", "/usr/bin/steam");
     let plan = build_plan_with_settings(&ctx(), &p, &game("/x", "linux"), Some(&m), &linux, &LaunchOptions::default());
-    assert!(plan.unavailable_reason().is_some_and(|r| r.contains("cannot run in the sandbox")), "{plan:?}");
+    assert!(matches!(plan, LaunchPlan::SteamUri { .. }), "{plan:?}");
     let off = settings(json!({KEY: {"enabled": false}}));
     let plan = build_plan_with_settings(&ctx(), &p, &game("/x", "linux"), Some(&m), &off, &LaunchOptions::default());
     assert!(matches!(plan, LaunchPlan::SteamUri { .. }), "{plan:?}");

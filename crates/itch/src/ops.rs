@@ -12,7 +12,9 @@ use heronite_i18n::tr;
 use serde_json::{json, Value};
 
 use crate::butler::{self, Butler, Daemon, OnCancel};
-use crate::{db, library};
+use crate::db::Cave;
+use crate::files::{Picks, Update};
+use crate::{db, files, library};
 
 /// Install and update jobs of the download queue.
 pub struct ItchJob {
@@ -90,43 +92,34 @@ impl ItchJob {
                 on_progress,
             );
         }
-        let queued = match el.kind {
+        match el.kind {
             ElementKind::Install => {
-                let upload_id = el.params.game_info.pointer("/extra/itchUploadId").and_then(Value::as_i64);
-                let build_id = el.params.game_info.pointer("/extra/itchBuildId").and_then(Value::as_i64);
-                queue_install(&mut daemon, game_id, account.profile_id, upload_id, build_id, Path::new(&el.params.path))?
-            }
-            ElementKind::Update => match queue_update(&self.paths, &mut daemon, game_id, account.profile_id)? {
-                Some(queued) => queued,
-                // Already up to date.
-                None => return Ok(()),
-            },
-        };
-        let id = queued.get("id").cloned().unwrap_or(Value::Null);
-        let staging = queued.get("stagingFolder").and_then(Value::as_str).unwrap_or_default().to_string();
-        let mut listener = OnCancel {
-            cancel,
-            on_note: |method: &str, params: &Value| {
-                if method == "Progress" {
-                    on_progress(progress(params));
+                let folder = Path::new(&el.params.path);
+                let upload = el.params.game_info.pointer("/extra/itchUploadId").and_then(Value::as_i64).or(el.params.upload);
+                let (queued, kept) = queue_install(&self.paths, &mut daemon, game_id, account.profile_id, folder, upload)?;
+                if let Err(err) = download(&mut daemon, &queued, cancel, on_progress) {
+                    remove_unfinished(&self.paths, game_id, &queued, folder);
+                    return Err(err);
                 }
-            },
-        };
-        let done = daemon.call_with(
-            "Install.Perform",
-            json!({ "id": id, "stagingFolder": staging }),
-            &mut listener,
-            Some(("Install.Cancel", json!({ "id": id }))),
-        );
-        if done.is_err() && !staging.is_empty() {
-            // A new attempt downloads into a folder of its own; butler's
-            // `downloads` folder goes too once empty.
-            let _ = std::fs::remove_dir_all(&staging);
-            if let Some(parent) = Path::new(&staging).parent().filter(|p| p.ends_with("downloads")) {
-                let _ = std::fs::remove_dir(parent);
+                let cave = queued.get("caveId").and_then(Value::as_str).unwrap_or_default();
+                if let Err(err) = files::pick(&self.paths, game_id, cave, kept) {
+                    log::warn!("itch: saving the installed file as the main one: {err:#}");
+                }
+                Ok(())
+            }
+            ElementKind::Update => {
+                let caves = files::caves_of(&self.paths, game_id)?;
+                anyhow::ensure!(!caves.is_empty(), tr!("The game is not installed"));
+                let updates = find_updates(&self.paths, &mut daemon, &caves)?;
+                let count = updates.len() as f64;
+                for (i, update) in updates.into_iter().enumerate() {
+                    let queued = queue_update(&mut daemon, update, account.profile_id)?;
+                    let mut report = |p: Progress| on_progress(Progress { percent: (i as f64 * 100. + p.percent) / count, ..p });
+                    download(&mut daemon, &queued, cancel, &mut report)?;
+                }
+                Ok(())
             }
         }
-        done.map(|_| ())
     }
 }
 
@@ -259,7 +252,7 @@ fn install_additional_download(
 /// cannot share temporary files.
 fn additional_staging_folder(parent: &Path) -> Result<std::path::PathBuf> {
     let mut random = [0u8; 16];
-    getrandom::fill(&mut random).context("creating a staging folder for additional itch.io content")?;
+    getrandom::fill(&mut random).map_err(|err| anyhow::anyhow!("creating a staging folder for additional itch.io content: {err}"))?;
     let name = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     Ok(parent.join(format!(".itch-additional-staging-{name}")))
 }
@@ -284,34 +277,55 @@ fn save_archive_launch_target(paths: &DataPaths, app_name: &str, title: &str, pr
 }
 
 /// Queues the download of `game_id` butler plans for this system (the one the install dialog showed, [`install_info`]) into `folder`.
+/// Deletes the folder of a new install that did not finish. butler names it after no folder there was (`game`, then `game 2`), so it
+/// is this attempt's own, and a next one makes another. The queue does not know that name: only this deletes it.
+fn remove_unfinished(paths: &DataPaths, game_id: i64, queued: &Value, location: &Path) {
+    let Some(folder) = queued.get("installFolder").and_then(Value::as_str).map(Path::new) else { return };
+    // Cancelled just as it finished: installed.
+    let installed = files::caves_of(paths, game_id).map_or(true, |caves| caves.iter().any(|c| c.folder == folder));
+    if installed || folder.parent() != Some(location) || !folder.is_dir() {
+        return;
+    }
+    if let Err(err) = std::fs::remove_dir_all(folder) {
+        log::warn!("itch: deleting the unfinished install in {}: {err}", folder.display());
+    }
+}
+
 fn queue_install(
+    paths: &DataPaths,
     daemon: &mut Daemon,
     game_id: i64,
     profile_id: i64,
-    upload_id: Option<i64>,
-    expected_build_id: Option<i64>,
     folder: &Path,
-) -> Result<Value> {
+    upload: Option<i64>,
+) -> Result<(Value, bool)> {
+    let caves = files::caves_of(paths, game_id)?;
+    if upload.is_some_and(|id| caves.iter().any(|c| c.upload_id == id)) {
+        bail!(tr!("This file is already installed"));
+    }
     std::fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
     let location = install_location(daemon, folder)?;
-    let mut params = json!({ "gameId": game_id, "profileId": profile_id });
-    if let Some(upload_id) = upload_id {
-        params["uploadId"] = json!(upload_id);
-    }
-    let plan = daemon.call("Install.Plan", params)?;
-    plan_info(&plan)?;
-    if let Some(expected) = expected_build_id {
-        let actual = plan.pointer("/info/build/id").and_then(Value::as_i64);
-        if actual != Some(expected) {
-            bail!("the selected itch.io version changed while waiting; reopen the install dialog and choose a version again");
-        }
-    }
-    let game = plan.get("game").filter(|g| !g.is_null()).cloned().context("itch.io has no such game")?;
-    let build = plan.pointer("/info/build").cloned().unwrap_or(Value::Null);
-    daemon.call(
+    let found = files::fetch(daemon, game_id, profile_id)?;
+    let game = found.get("game").filter(|g| !g.is_null()).cloned().context("itch.io has no such game")?;
+    let uploads = files::candidates(&found, cfg!(windows));
+    let picked = find_file(&uploads, upload)?;
+    let kept = !caves.is_empty() || files::id_of(picked) != uploads.first().and_then(files::id_of);
+    // Without a build, butler takes the file's latest one.
+    let queued = daemon.call(
         "Install.Queue",
-        json!({ "game": game, "upload": plan["info"]["upload"], "build": build, "installLocationId": location, "reason": "install", "profileId": profile_id }),
-    )
+        json!({ "game": game, "upload": picked, "installLocationId": location, "reason": "install", "profileId": profile_id }),
+    )?;
+    Ok((queued, kept))
+}
+
+/// The file `id` of `uploads`, else the suggested one.
+fn find_file(uploads: &[Value], id: Option<i64>) -> Result<&Value> {
+    match id {
+        Some(id) => {
+            uploads.iter().find(|u| files::id_of(u) == Some(id)).context(tr!("itch.io no longer has this file: choose another one"))
+        }
+        None => uploads.first().context(tr!("This game has no download for this system")),
+    }
 }
 
 /// What installing a game takes, for the install dialog.
@@ -494,9 +508,7 @@ fn upload_versions(listing: &Value, requested_platform: &str) -> Vec<InstallVers
             continue;
         }
         let Some(id) = upload.get("id").and_then(Value::as_i64) else { continue };
-        let platform = if supports(upload, target_os) {
-            Some(if target_os == "linux" { "linux" } else { "Windows" })
-        } else if !any_platform_metadata {
+        let platform = if supports(upload, target_os) || !any_platform_metadata {
             Some(if target_os == "linux" { "linux" } else { "Windows" })
         } else {
             None
@@ -646,21 +658,18 @@ fn install_location(daemon: &mut Daemon, folder: &Path) -> Result<String> {
     Ok(id)
 }
 
-/// Queues the newest download of the installed `game_id`; `None` when it has none (up to date).
-fn queue_update(paths: &DataPaths, daemon: &mut Daemon, game_id: i64, profile_id: i64) -> Result<Option<Value>> {
-    let cave = installed_cave(paths, game_id)?;
-    let found = daemon.call("CheckUpdate", json!({ "caveIds": [cave] }))?;
-    let Some(choice) = found.pointer("/updates/0/choices/0") else { return Ok(None) };
-    let queued = daemon.call(
-        "Install.Queue",
-        json!({ "caveId": cave, "reason": "update", "upload": choice["upload"], "build": choice["build"], "profileId": profile_id }),
-    )?;
-    Ok(Some(queued))
+/// The updates itch.io has for `caves` (none: up to date).
+fn find_updates(paths: &DataPaths, daemon: &mut Daemon, caves: &[Cave]) -> Result<Vec<Update>> {
+    let ids: Vec<&str> = caves.iter().map(|c| c.id.as_str()).collect();
+    let found = daemon.call("CheckUpdate", json!({ "caveIds": ids }))?;
+    Ok(files::updates(&found, caves, &Picks::read(paths)))
 }
 
-fn installed_cave(paths: &DataPaths, game_id: i64) -> Result<String> {
-    let conn = db::open(paths)?.context(tr!("The game is not installed"))?;
-    db::caves(&conn)?.into_iter().find(|c| c.game_id == game_id).map(|c| c.id).context(tr!("The game is not installed"))
+fn queue_update(daemon: &mut Daemon, update: Update, profile_id: i64) -> Result<Value> {
+    daemon.call(
+        "Install.Queue",
+        json!({ "caveId": update.cave, "reason": "update", "upload": update.upload, "build": update.build, "profileId": profile_id }),
+    )
 }
 
 /// butler's `Progress` (`progress` 0..1, `eta` seconds, `bps` bytes/s) as the queue shows it.
@@ -675,35 +684,48 @@ fn progress(params: &Value) -> Progress {
     }
 }
 
-/// butler removes the game's files (running its uninstaller when it has one) and forgets it.
-pub fn uninstall(paths: &DataPaths, app_name: &str) -> Result<()> {
+/// butler deletes an installed file of the game (running its uninstaller when it has one) and forgets it: the install `cave`,
+/// else all of them.
+pub fn uninstall(paths: &DataPaths, app_name: &str, cave: Option<&str>) -> Result<()> {
     let game_id: i64 = app_name.parse().context("not an itch.io game")?;
-    let cave = installed_cave(paths, game_id)?;
+    let caves = files::caves_of(paths, game_id)?;
+    let (gone, left): (Vec<_>, Vec<_>) = caves.into_iter().partition(|c| cave.is_none_or(|id| c.id == id));
+    anyhow::ensure!(!gone.is_empty(), tr!("The game is not installed"));
+    let done = forget_caves(paths, &gone);
+    // The next check tells which of the installs left has an update.
+    if left.is_empty() {
+        forget_update(paths, app_name);
+    }
+    library::write_library(paths)?;
+    done
+}
+
+/// `Uninstall.Perform` for each of `caves`; one whose folder is gone is only forgotten.
+fn forget_caves(paths: &DataPaths, caves: &[Cave]) -> Result<()> {
     let butler = Butler::locate_or_install(paths)?;
     let mut daemon = butler.start(paths)?;
-    daemon.call("Uninstall.Perform", json!({ "caveId": cave }))?;
-    drop(daemon);
-    forget_update(paths, app_name);
-    library::write_library(paths)?;
+    for cave in caves {
+        daemon.call("Uninstall.Perform", json!({ "caveId": cave.id, "hard": !cave.folder.exists() }))?;
+        files::unpick(paths, std::slice::from_ref(cave));
+    }
     Ok(())
 }
 
-/// Takes a game whose folder is gone off the installed games (butler forgets it; with its folder still there, that would delete its files).
+/// Takes a game whose folder is gone off the installed games (butler forgets it; with its folder still there, that would delete
+/// its files). Its other installs stay: one may be on a drive that is not connected now.
 pub fn forget(paths: &DataPaths, app_name: &str) -> Result<()> {
     let game_id: i64 = app_name.parse().context("not an itch.io game")?;
-    let conn = db::open(paths)?.context(tr!("The game is not installed"))?;
-    let cave = db::caves(&conn)?.into_iter().find(|c| c.game_id == game_id).context(tr!("The game is not installed"))?;
-    drop(conn);
-    if cave.folder.exists() {
+    let caves = files::caves_of(paths, game_id)?;
+    let (main, others) = caves.split_first().context(tr!("The game is not installed"))?;
+    if main.folder.exists() {
         bail!(tr!("The game's folder is still there: uninstall the game instead"));
     }
-    let butler = Butler::locate_or_install(paths)?;
-    let mut daemon = butler.start(paths)?;
-    daemon.call("Uninstall.Perform", json!({ "caveId": cave.id, "hard": true }))?;
-    drop(daemon);
-    forget_update(paths, app_name);
+    let done = forget_caves(paths, std::slice::from_ref(main));
+    if others.is_empty() {
+        forget_update(paths, app_name);
+    }
     library::write_library(paths)?;
-    Ok(())
+    done
 }
 
 fn updates_file(paths: &DataPaths) -> std::path::PathBuf {
@@ -723,24 +745,16 @@ pub fn cached_updates(paths: &DataPaths) -> Vec<String> {
 
 /// Asks itch.io which installed games have a newer download, and keeps the answer for [`cached_updates`].
 pub fn check_updates(paths: &DataPaths, butler: &Butler) -> Result<Vec<String>> {
-    let installed = match db::open(paths)? {
-        Some(conn) => !db::caves(&conn)?.is_empty(),
-        None => false,
+    let caves = match db::open(paths)? {
+        Some(conn) => db::caves(&conn)?,
+        None => Vec::new(),
     };
-    if !installed {
+    if caves.is_empty() {
         json_store::write(&updates_file(paths), &json!([]))?;
         return Ok(Vec::new());
     }
     let (mut daemon, _) = library::signed_in(paths, butler)?;
-    let found = daemon.call("CheckUpdate", json!({}))?;
-    let mut games: Vec<String> = found
-        .get("updates")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|u| u.pointer("/game/id").and_then(Value::as_i64))
-        .map(|id| id.to_string())
-        .collect();
+    let mut games: Vec<String> = find_updates(paths, &mut daemon, &caves)?.iter().map(|u| u.game_id.to_string()).collect();
     games.sort();
     games.dedup();
     json_store::write(&updates_file(paths), &json!(games))?;
@@ -849,4 +863,33 @@ pub(crate) mod tests {
         assert_eq!(saved["games"]["321"]["tags"], json!(["custom"]));
         assert_eq!(saved["futureField"], true);
     }
+}
+
+/// Downloads and installs what `Install.Queue` answered.
+fn download(daemon: &mut Daemon, queued: &Value, cancel: &Cancel, on_progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    let id = queued.get("id").cloned().unwrap_or(Value::Null);
+    let staging = queued.get("stagingFolder").and_then(Value::as_str).unwrap_or_default().to_string();
+    let mut listener = OnCancel {
+        cancel,
+        on_note: |method: &str, params: &Value| {
+            if method == "Progress" {
+                on_progress(progress(params));
+            }
+        },
+    };
+    let done = daemon.call_with(
+        "Install.Perform",
+        json!({ "id": id, "stagingFolder": staging }),
+        &mut listener,
+        Some(("Install.Cancel", json!({ "id": id }))),
+    );
+    if done.is_err() && !staging.is_empty() {
+        // A new attempt downloads into a folder of its own; butler's
+        // `downloads` folder goes too once empty.
+        let _ = std::fs::remove_dir_all(&staging);
+        if let Some(parent) = Path::new(&staging).parent().filter(|p| p.ends_with("downloads")) {
+            let _ = std::fs::remove_dir(parent);
+        }
+    }
+    done.map(|_| ())
 }

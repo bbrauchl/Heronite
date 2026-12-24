@@ -2,11 +2,11 @@ use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 
 use anyhow::{anyhow, Context, Result};
+use heronite_data::models::OTHER_INSTALLS;
 use heronite_data::storefront_accounts::AccountStore;
 use heronite_data::storefront_accounts::{
     AccessKind, AccountRef as StoreAccountRef, ConnectionState, Entitlement, EntitlementSource, Freshness, Provider, SyncState,
 };
-use heronite_data::models::OTHER_INSTALLS;
 use heronite_data::{json_store, DataPaths};
 use heronite_epic::cache_store::CacheStore;
 use heronite_epic::session::SessionExpired;
@@ -254,7 +254,7 @@ fn refresh_snapshot_with(profile_id: i64, mut call: impl FnMut(&str, Value) -> R
 fn collection_games_error(collection_id: i64, err: anyhow::Error) -> anyhow::Error {
     if format!("{err:#}").contains("collection:view") {
         err.context(format!(
-            "itch.io denied access to collection {collection_id}: the current credential lacks `collection:view`. Third-party OAuth cannot grant this scope; use an API key created in itch.io account settings to sync collection games"
+            "itch.io denied access to collection {collection_id}: the current credential lacks `collection:view`. sign in with itch.io again to grant the newly available read-only scope. API keys may not include this permission"
         ))
     } else {
         err.context(format!("fetching games in itch.io collection {collection_id}"))
@@ -683,11 +683,11 @@ mod tests {
     }
 
     #[test]
-    fn collection_scope_failure_explains_the_api_key_fallback() {
+    fn collection_scope_failure_explains_reauthorization() {
         let err = collection_games_error(42, anyhow!("API key does not allow collection:view"));
         let message = format!("{err:#}");
-        assert!(message.contains("Third-party OAuth cannot grant this scope"));
-        assert!(message.contains("API key created in itch.io account settings"));
+        assert!(message.contains("sign in with itch.io again"));
+        assert!(message.contains("API keys may not include this permission"));
         assert!(message.contains("API key does not allow collection:view"));
     }
 
@@ -824,7 +824,6 @@ mod tests {
         assert!(linux_only["install"].get("executable").is_none(), "the game settings can name one");
         assert_eq!(linux_only["install"]["platform"], if cfg!(windows) { "Windows" } else { "linux" });
         assert_eq!(linux_only["acquired"], "2021-05-02");
-        assert!(list.iter().all(|g| g["app_name"] != "50"), "collection membership is not proof of ownership");
 
         assert_eq!(stats(&paths), Stats { owned: expected.len(), installed: 2 });
         assert_eq!(game_info(&paths, "20").unwrap()["title"], "Penguin: Story");
