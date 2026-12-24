@@ -154,9 +154,41 @@ pub(crate) fn game_files(uploads: &[Value]) -> Vec<GameFile> {
     uploads.iter().filter_map(|u| game_file(u, cfg!(windows))).collect()
 }
 
-/// `Install.GetUploads`: the game and its files that are not installed yet.
-pub(crate) fn fetch(daemon: &mut Daemon, game_id: i64, profile_id: i64) -> Result<Value> {
-    daemon.call("Install.GetUploads", json!({ "gameId": game_id, "profileId": profile_id }))
+/// The legacy install endpoint fetches `/games/:id`, which requires
+/// `game:view`. Third-party OAuth grants `game:view:uploads` instead.
+fn missing_game_view(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<crate::butler::RpcError>()
+        .is_some_and(|e| e.message.contains("403") && e.message.contains("api key does not permit `game:view`"))
+}
+
+pub(crate) fn fetch(paths: &DataPaths, daemon: &mut Daemon, game_id: i64, profile_id: i64) -> Result<Value> {
+    let result = daemon.call("Install.GetUploads", json!({ "gameId": game_id, "profileId": profile_id }));
+    let err = match result {
+        Ok(listing) => return Ok(listing),
+        Err(err) => err,
+    };
+    if !missing_game_view(&err) {
+        return Err(err);
+    }
+    // Fetch.GameUploads and Install.PlanUpload do not accept a profile ID.
+    // Butler can choose another saved profile, so never use this fallback
+    // when more than one profile exists.
+    anyhow::ensure!(
+        db::is_only_profile(paths, profile_id)?,
+        "Butler requires game:view for this operation and cannot safely route its upload fallback with multiple itch.io profiles"
+    );
+    let game = daemon.call("Fetch.Game", json!({ "gameId": game_id, "fresh": false }))?;
+    let game = game
+        .get("game")
+        .filter(|g| g.get("id").and_then(Value::as_i64) == Some(game_id))
+        .cloned()
+        .context("itch.io game metadata is not cached")?;
+    let uploads = daemon.call("Fetch.GameUploads", json!({ "gameId": game_id, "fresh": true, "onlyCompatible": false }))?;
+    let uploads = uploads.get("uploads").filter(|v| v.is_array()).cloned().context("itch.io returned no upload list")?;
+    let installed: BTreeSet<i64> = caves_of(paths, game_id)?.iter().map(|c| c.upload_id).collect();
+    let uploads: Vec<Value> =
+        uploads.as_array().into_iter().flatten().filter(|u| !id_of(u).is_some_and(|id| installed.contains(&id))).cloned().collect();
+    Ok(json!({ "game": game, "uploads": uploads, "incompatibleUploads": [], "_uploadOnly": true }))
 }
 
 /// The files that can still be installed, the best one for this PC first (network).
@@ -164,7 +196,7 @@ pub fn available(paths: &DataPaths, app_name: &str) -> Result<Vec<GameFile>> {
     let game_id: i64 = app_name.parse().context("not an itch.io game")?;
     let butler = Butler::locate_or_install(paths)?;
     let (mut daemon, account) = library::signed_in(paths, &butler)?;
-    Ok(game_files(&candidates(&fetch(&mut daemon, game_id, account.profile_id)?, cfg!(windows))))
+    Ok(game_files(&candidates(&fetch(paths, &mut daemon, game_id, account.profile_id)?, cfg!(windows))))
 }
 
 /// The installed files, the one Play starts first. Reads the database, runs nothing.
@@ -300,6 +332,14 @@ pub(crate) fn updates(found: &Value, caves: &[Cave], picks: &Picks) -> Vec<Updat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_game_details_scope_error_allows_the_fallback() {
+        let error = |message: &str| anyhow::Error::new(crate::butler::RpcError { code: -32603, message: message.into() });
+        assert!(missing_game_view(&error("itch.io API error (403): /games/106599: api key does not permit `game:view`")));
+        assert!(!missing_game_view(&error("403: api key does not permit `game:view:uploads`")));
+        assert!(!missing_game_view(&error("401: invalid API key")));
+    }
 
     fn upload(id: i64, filename: &str, platforms: Value) -> Value {
         json!({ "id": id, "filename": filename, "displayName": "", "type": "default", "size": 10, "platforms": platforms })

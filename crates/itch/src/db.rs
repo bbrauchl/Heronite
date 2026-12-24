@@ -109,6 +109,18 @@ pub fn account_for_profile(paths: &DataPaths, profile_id: i64) -> Option<Account
     accounts(paths).into_iter().find(|a| a.profile_id == profile_id)
 }
 
+/// Legacy Butler upload requests select a profile implicitly. Only use them
+/// when there is exactly one profile, including profiles without saved keys.
+pub(crate) fn is_only_profile(paths: &DataPaths, profile_id: i64) -> Result<bool> {
+    let Some(conn) = open(paths)? else { return Ok(false) };
+    let (count, matching): (i64, i64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN id = ?1 AND COALESCE(api_key, '') <> '' THEN 1 ELSE 0 END), 0) FROM profiles",
+        [profile_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok(count == 1 && matching == 1)
+}
+
 fn accounts_in(conn: &Connection) -> Result<Vec<Account>> {
     let mut stmt = conn.prepare(
         "SELECT p.id, p.user_id, u.username, u.display_name FROM profiles p LEFT JOIN users u ON u.id = p.user_id
@@ -321,6 +333,19 @@ pub(crate) mod tests {
             rusqlite::params![id, game, folder.0, folder.1, verdict, installed],
         )
         .unwrap();
+    }
+
+    #[test]
+    fn legacy_upload_fallback_requires_exactly_the_selected_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = DataPaths::at(dir.path());
+        assert!(!is_only_profile(&paths, 7).unwrap());
+        let conn = library(&paths);
+        conn.execute_batch("INSERT INTO profiles (id, api_key, user_id) VALUES (7, 'fixture-key', 7)").unwrap();
+        assert!(is_only_profile(&paths, 7).unwrap());
+        assert!(!is_only_profile(&paths, 8).unwrap());
+        conn.execute_batch("INSERT INTO profiles (id, api_key, user_id) VALUES (8, '', 8)").unwrap();
+        assert!(!is_only_profile(&paths, 7).unwrap());
     }
 
     #[test]

@@ -54,6 +54,7 @@ impl ItchJob {
                 .and_then(Value::as_i64)
                 .context("the additional download is missing its itch.io upload ID")?;
             return install_additional_download(
+                &self.paths,
                 &mut daemon,
                 game_id,
                 account.profile_id,
@@ -189,6 +190,7 @@ fn install_local_archive(
 
 /// Downloads an itch content upload into a separate folder without creating a game cave.
 fn install_additional_download(
+    paths: &DataPaths,
     daemon: &mut Daemon,
     game_id: i64,
     profile_id: i64,
@@ -198,7 +200,7 @@ fn install_additional_download(
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<()> {
     anyhow::ensure!(!destination.exists(), "the additional download folder already exists: {}", destination.display());
-    let listing = daemon.call("Install.GetUploads", json!({ "gameId": game_id, "profileId": profile_id }))?;
+    let listing = files::fetch(paths, daemon, game_id, profile_id)?;
     let upload = ["uploads", "incompatibleUploads"]
         .into_iter()
         .flat_map(|key| listing.get(key).and_then(Value::as_array).into_iter().flatten())
@@ -207,7 +209,11 @@ fn install_additional_download(
         .context("the additional itch.io upload is no longer available")?;
     anyhow::ensure!(!is_game_upload(&upload), "the selected upload is a game build, not additional content");
 
-    let plan = daemon.call("Install.Plan", json!({ "gameId": game_id, "uploadId": upload_id, "profileId": profile_id }))?;
+    let plan = if listing["_uploadOnly"] == true {
+        daemon.call("Install.PlanUpload", json!({ "uploadId": upload_id }))?
+    } else {
+        daemon.call("Install.Plan", json!({ "gameId": game_id, "uploadId": upload_id, "profileId": profile_id }))?
+    };
     plan_info(&plan).context("itch.io could not plan this additional download")?;
     let build = plan.pointer("/info/build").cloned().unwrap_or(Value::Null);
     let parent = destination.parent().context("additional download has no parent folder")?;
@@ -219,7 +225,7 @@ fn install_additional_download(
             "noCave": true,
             "installFolder": destination,
             "stagingFolder": staging,
-            "game": plan["game"],
+            "game": listing["game"],
             "upload": upload,
             "build": build,
             "profileId": profile_id,
@@ -305,7 +311,7 @@ fn queue_install(
     }
     std::fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
     let location = install_location(daemon, folder)?;
-    let found = files::fetch(daemon, game_id, profile_id)?;
+    let found = files::fetch(paths, daemon, game_id, profile_id)?;
     let game = found.get("game").filter(|g| !g.is_null()).cloned().context("itch.io has no such game")?;
     let uploads = files::candidates(&found, cfg!(windows));
     let picked = find_file(&uploads, upload)?;
@@ -393,7 +399,7 @@ pub fn install_info_for_upload(
     let butler = Butler::locate_or_install(paths)?;
     let account_id = library::account_for_game(paths, app_name, None)?;
     let (mut daemon, account) = library::signed_in_for(paths, &butler, &account_id, app_name)?;
-    let listing = daemon.call("Install.GetUploads", json!({ "gameId": game_id, "profileId": account.profile_id }))?;
+    let listing = files::fetch(paths, &mut daemon, game_id, account.profile_id)?;
     let versions = upload_versions(&listing, requested_platform);
     let selected = match selected_upload_id {
         Some(id) => Some(
@@ -443,7 +449,12 @@ pub fn install_info_for_upload(
             additional_downloads: additional_downloads(&listing),
         });
     }
-    let planned = daemon.call("Install.Plan", params).and_then(|plan| plan_info(&plan));
+    let planned = if listing["_uploadOnly"] == true {
+        daemon.call("Install.PlanUpload", json!({ "uploadId": selected.as_ref().map(|v| v.upload_id) }))
+    } else {
+        daemon.call("Install.Plan", params)
+    }
+    .and_then(|plan| plan_info(&plan));
     let (mut info, download_available) = match planned {
         Ok(info) => (info, !external_upload),
         Err(_err) if selected.is_some() => (
