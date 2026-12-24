@@ -19,13 +19,36 @@ fn disabling_the_sandbox_keeps_its_configured_policy() {
     assert!(Sandbox::from_value(Some(&json!({}))).enabled);
     assert!(!Sandbox::from_value(Some(&json!({ "enabled": false }))).enabled);
 
-    let configured = Sandbox { enabled: true, network: true, game_folder: false, shared_folders: true, devices: false };
+    let configured =
+        Sandbox { enabled: true, network: true, game_folder: false, shared_folders: true, devices: false, ..Default::default() };
     let disabled = Sandbox { enabled: false, ..configured };
     let persisted = disabled.to_value();
     assert_eq!(Sandbox::from_value(Some(&persisted)), disabled);
 
     let reenabled = Sandbox { enabled: true, ..Sandbox::from_value(Some(&persisted)) };
     assert_eq!(reenabled, configured);
+}
+
+#[cfg(unix)]
+#[test]
+fn system_home_is_opt_in_and_private_home_is_the_default() {
+    let p = probe();
+    let context = ctx();
+    let bwrap = p.bwrap().unwrap();
+    for system_home in [false, true] {
+        let s = settings(json!({ KEY: { "enabled": true, "systemHome": system_home } }));
+        let m = Mounts::build(&context, &p, &s, Owner::Game("g1"), &Request::default(), &bwrap).unwrap();
+        let script = &script::prelude(&bwrap, &s.sandbox, &m)[2];
+        if system_home {
+            assert!(script.contains("--bind /home/u /home/u"));
+            assert_eq!(m.private_home, "/home/u");
+        } else {
+            assert!(!script.contains("--bind /home/u /home/u"));
+            assert!(m.private_home.starts_with("/hr/sandbox/game-g1-"));
+        }
+        assert!(script.contains("--setenv HOME /home/u"));
+        assert!(script.contains("--unshare-net"));
+    }
 }
 
 #[cfg(unix)]

@@ -344,7 +344,12 @@ pub fn load_game_settings(paths: &DataPaths, app_name: &str, global: &GlobalSett
 /// The map [`load_game_settings`] reads: the global defaults under the game's own section.
 pub fn game_map(paths: &DataPaths, app_name: &str, global: &GlobalSettings) -> JsonMap {
     let mut merged = global.defaults.clone();
-    merged.extend(heronite_data::game_config::game_overrides(paths, app_name));
+    let local = heronite_data::game_config::game_overrides(paths, app_name);
+    let sandbox = heronite_data::game_config::merge_sandbox(merged.get(crate::sandbox::KEY), local.get(crate::sandbox::KEY));
+    merged.extend(local);
+    if let Some(sandbox) = sandbox {
+        merged.insert(crate::sandbox::KEY.into(), sandbox);
+    }
     merged
 }
 
@@ -392,6 +397,29 @@ mod tests {
         assert_eq!(s.wine_version.name, "W");
         let other = load_game_settings(&paths, "nope", &global, &probe);
         assert!(other.use_game_mode);
+    }
+
+    #[test]
+    fn sandbox_options_inherit_individually() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = DataPaths::at(dir.path());
+        std::fs::create_dir_all(paths.games_config_dir()).unwrap();
+        std::fs::write(
+            paths.root.join("config.json"),
+            r#"{"defaultSettings":{"heroniteSandbox":{"enabled":true,"network":true,"systemHome":false}}}"#,
+        )
+        .unwrap();
+        std::fs::write(paths.game_config("g1"), r#"{"g1":{"heroniteSandbox":{"systemHome":true}}}"#).unwrap();
+        let global = GlobalSettings::load(&paths);
+        let probe = crate::probe::FakeProbe::new("/home/u");
+        let game = load_game_settings(&paths, "g1", &global, &probe);
+        assert!(game.sandbox.system_home);
+        assert!(game.sandbox.network);
+        let other = load_game_settings(&paths, "g2", &global, &probe);
+        assert!(!other.sandbox.system_home);
+        assert!(other.sandbox.network);
+        let ui = heronite_data::game_config::load_game(&paths, "g1", "/home/u");
+        assert_eq!(crate::sandbox::Sandbox::from_map(&ui), game.sandbox);
     }
 }
 

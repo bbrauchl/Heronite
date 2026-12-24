@@ -158,6 +158,14 @@ impl FilesystemPolicy {
         self.defaults.get(&resource).copied().unwrap_or_else(|| resource.default_access())
     }
 
+    pub fn installation_access(&self, writable: bool) -> Access {
+        if writable {
+            Access::ReadWrite
+        } else {
+            self.access(Resource::GameInstallation)
+        }
+    }
+
     pub fn set_access(&mut self, resource: Resource, access: Access) {
         self.defaults.insert(resource, access);
     }

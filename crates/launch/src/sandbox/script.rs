@@ -123,6 +123,7 @@ fn program(bwrap: &Bwrap, sandbox: &Sandbox, m: &Mounts) -> String {
             Access::ReadWrite => a.extend(["--bind".into(), q(&m.private_home), q(&m.home)]),
             Access::Throwaway => unreachable!("home cannot use a throwaway mount"),
         }
+        a.extend(["--setenv".into(), "HOME".into(), q(&m.home)]);
         // `k<n>`: the user's own path, else the folder in the home (looked
         // at when the program runs, see below).
         for (i, (var, _)) in SHADER_CACHES.iter().enumerate() {

@@ -62,11 +62,13 @@ pub struct Sandbox {
     pub game_folder: bool,
     pub shared_folders: bool,
     pub devices: bool,
+    /// Bind the host home read/write instead of the private game home.
+    pub system_home: bool,
 }
 
 impl Default for Sandbox {
     fn default() -> Self {
-        Self { enabled: true, network: false, game_folder: false, shared_folders: false, devices: false }
+        Self { enabled: true, network: false, game_folder: false, shared_folders: false, devices: false, system_home: false }
     }
 }
 
@@ -84,11 +86,12 @@ impl Sandbox {
             game_folder: b(Exception::GameFolder.key()),
             shared_folders: b(Exception::SharedFolders.key()),
             devices: b(Exception::Devices.key()),
+            system_home: b("systemHome"),
         }
     }
 
     pub fn to_value(self) -> Value {
-        let mut o = json!({ "enabled": self.enabled });
+        let mut o = json!({ "enabled": self.enabled, "systemHome": self.system_home });
         for e in Exception::ALL {
             o[e.key()] = Value::Bool(self.allows(e));
         }

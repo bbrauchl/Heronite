@@ -246,7 +246,7 @@ pub struct SettingsPanel {
     /// Detailed sandbox policy controls start collapsed for a simple first view.
     pub(super) sandbox_advanced_open: bool,
     pub(super) sandbox_path_open: Option<usize>,
-    pub(super) sandbox_resource_open: Option<heronite_launch::sandbox::filesystem::Resource>,
+    pub(super) sandbox_local: serde_json::Map<String, Value>,
     /// The launch presets of every game.
     pub(super) presets: Vec<heronite_data::launch_presets::Preset>,
     pub(super) env_error: String,
@@ -270,6 +270,14 @@ pub struct SettingsPanel {
 impl SettingsPanel {
     pub fn new(paths: DataPaths, target: Target, section: Section, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let home = crate::env::home().unwrap_or_else(|| "/".into());
+        let sandbox_local = match &target {
+            Target::Game(f) => game_config::game_overrides(&paths, &f.app_name)
+                .get(heronite_launch::sandbox::KEY)
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default(),
+            Target::Defaults => Default::default(),
+        };
         let steam_app = match &target {
             Target::Game(f) => f.steam_app_id.clone(),
             Target::Defaults => None,
@@ -407,7 +415,7 @@ impl SettingsPanel {
             sandbox_host: None,
             sandbox_advanced_open: false,
             sandbox_path_open: None,
-            sandbox_resource_open: None,
+            sandbox_local,
             presets: Vec::new(),
             env_error: String::new(),
             env_text: None,

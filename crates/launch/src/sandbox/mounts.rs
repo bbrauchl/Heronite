@@ -72,8 +72,11 @@ impl Mounts {
         bwrap: &Bwrap,
     ) -> Result<Self, String> {
         let home = clean(&probe.home()).unwrap_or_default();
-        let private_home = private_home(&ctx.paths, owner);
-        let home_access = access(s.filesystem.access(Resource::GameHome));
+        if s.sandbox.system_home && home.is_empty() {
+            return Err(tr!("The system home directory could not be determined.").into());
+        }
+        let private_home = if s.sandbox.system_home { home.clone() } else { private_home(&ctx.paths, owner) };
+        let home_access = if s.sandbox.system_home { Access::ReadWrite } else { access(s.filesystem.access(Resource::GameHome)) };
         let mut m = Mounts {
             home: home.clone(),
             private_home: private_home.clone(),
@@ -112,7 +115,7 @@ impl Mounts {
             add(prefix, Access::ReadWrite, true)?;
         }
         if let Some(folder) = req.folder {
-            let folder_access = if s.sandbox.game_folder { FsAccess::ReadWrite } else { s.filesystem.access(Resource::GameInstallation) };
+            let folder_access = s.filesystem.installation_access(s.sandbox.game_folder);
             if folder_access == FsAccess::Denied {
                 return Err(tr!("The game installation is denied, so the game cannot start.").into());
             }
