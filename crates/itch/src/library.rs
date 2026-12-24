@@ -146,6 +146,21 @@ fn has_cached_collection_game(paths: &DataPaths, game_id: i64) -> bool {
     })
 }
 
+/// Reuse the game object already returned by the collection API. Fetch.Game
+/// requires a broader scope than third-party OAuth can request.
+pub(crate) fn cached_game(paths: &DataPaths, profile_id: i64, game_id: i64) -> Option<Value> {
+    let account = db::account_for_profile(paths, profile_id)?;
+    cached_collections_for(paths, account.user_id).into_iter().find_map(|collection| {
+        collection
+            .get("games")?
+            .as_array()?
+            .iter()
+            .filter_map(|entry| entry.get("game"))
+            .find(|game| game.get("id").and_then(Value::as_i64) == Some(game_id))
+            .cloned()
+    })
+}
+
 /// Refreshes every saved itch.io identity independently, then rebuilds the
 /// combined library. A failed account remains stale and does not prevent the
 /// other accounts from syncing.

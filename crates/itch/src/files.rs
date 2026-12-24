@@ -162,6 +162,10 @@ fn missing_game_view(err: &anyhow::Error) -> bool {
 }
 
 pub(crate) fn fetch(paths: &DataPaths, daemon: &mut Daemon, game_id: i64, profile_id: i64) -> Result<Value> {
+    anyhow::ensure!(
+        db::legacy_routes_to(paths, game_id, profile_id)?,
+        "Butler cannot safely resolve this game's uploads for the selected itch.io account. Choose an account with verified access or disconnect the other accounts."
+    );
     let result = daemon.call("Install.GetUploads", json!({ "gameId": game_id, "profileId": profile_id }));
     let err = match result {
         Ok(listing) => return Ok(listing),
@@ -170,20 +174,18 @@ pub(crate) fn fetch(paths: &DataPaths, daemon: &mut Daemon, game_id: i64, profil
     if !missing_game_view(&err) {
         return Err(err);
     }
-    // Fetch.GameUploads and Install.PlanUpload do not accept a profile ID.
-    // Butler can choose another saved profile, so never use this fallback
-    // when more than one profile exists.
-    anyhow::ensure!(
-        db::is_only_profile(paths, profile_id)?,
-        "Butler requires game:view for this operation and cannot safely route its upload fallback with multiple itch.io profiles"
-    );
-    let game = daemon.call("Fetch.Game", json!({ "gameId": game_id, "fresh": false }))?;
-    let game = game
-        .get("game")
-        .filter(|g| g.get("id").and_then(Value::as_i64) == Some(game_id))
-        .cloned()
-        .context("itch.io game metadata is not cached")?;
-    let uploads = daemon.call("Fetch.GameUploads", json!({ "gameId": game_id, "fresh": true, "onlyCompatible": false }))?;
+    let game = match library::cached_game(paths, profile_id, game_id) {
+        Some(game) => game,
+        None => {
+            let result = daemon.call("Fetch.Game", json!({ "gameId": game_id, "fresh": false }))?;
+            result
+                .get("game")
+                .filter(|g| g.get("id").and_then(Value::as_i64) == Some(game_id))
+                .cloned()
+                .context("itch.io game metadata is not cached")?
+        }
+    };
+    let uploads = daemon.call("Fetch.GameUploads", json!({ "gameId": game_id, "fresh": true, "compatible": false }))?;
     let uploads = uploads.get("uploads").filter(|v| v.is_array()).cloned().context("itch.io returned no upload list")?;
     let installed: BTreeSet<i64> = caves_of(paths, game_id)?.iter().map(|c| c.upload_id).collect();
     let uploads: Vec<Value> =

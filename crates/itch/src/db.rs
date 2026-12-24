@@ -121,6 +121,47 @@ pub(crate) fn is_only_profile(paths: &DataPaths, profile_id: i64) -> Result<bool
     Ok(count == 1 && matching == 1)
 }
 
+/// Butler 15.32's legacy upload and planning calls resolve access without a
+/// profile parameter. Permit them only if every possible ownership path
+/// belongs to the selected profile, or its deterministic free-game fallback
+/// selects that profile. A missing schema or an ambiguous result fails closed.
+pub(crate) fn legacy_routes_to(paths: &DataPaths, game_id: i64, profile_id: i64) -> Result<bool> {
+    if is_only_profile(paths, profile_id)? {
+        return Ok(true);
+    }
+    let Some(conn) = open(paths)? else { return Ok(false) };
+    let selected: bool =
+        conn.query_row("SELECT EXISTS(SELECT 1 FROM profiles WHERE id = ?1 AND COALESCE(api_key, '') <> '')", [profile_id], |row| {
+            row.get(0)
+        })?;
+    if !selected {
+        return Ok(false);
+    }
+    let mut stmt = conn.prepare(
+        "SELECT profile_id FROM profile_games WHERE game_id = ?1
+         UNION SELECT owner_id FROM download_keys WHERE game_id = ?1
+         UNION SELECT k.owner_id FROM bundle_keys k JOIN bundle_games g ON g.bundle_id = k.bundle_id WHERE g.game_id = ?1",
+    )?;
+    let owners = stmt.query_map([game_id], |row| row.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    if !owners.is_empty() {
+        return Ok(owners.iter().all(|id| *id == profile_id));
+    }
+    // Butler prefers a press profile, then the most recently connected
+    // profile. Reject ties instead of relying on SQLite's row order.
+    let mut stmt = conn.prepare(
+        "SELECT id, COALESCE(press_user, 0), CAST(COALESCE(last_connected, '') AS TEXT) FROM profiles ORDER BY last_connected DESC",
+    )?;
+    let profiles = stmt
+        .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?, row.get::<_, String>(2)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let press: Vec<_> = profiles.iter().filter(|p| p.1).collect();
+    if !press.is_empty() {
+        return Ok(press.len() == 1 && press[0].0 == profile_id);
+    }
+    let Some(first) = profiles.first() else { return Ok(false) };
+    Ok(first.0 == profile_id && profiles.iter().filter(|p| p.2 == first.2).count() == 1)
+}
+
 fn accounts_in(conn: &Connection) -> Result<Vec<Account>> {
     let mut stmt = conn.prepare(
         "SELECT p.id, p.user_id, u.username, u.display_name FROM profiles p LEFT JOIN users u ON u.id = p.user_id
@@ -346,6 +387,28 @@ pub(crate) mod tests {
         assert!(!is_only_profile(&paths, 8).unwrap());
         conn.execute_batch("INSERT INTO profiles (id, api_key, user_id) VALUES (8, '', 8)").unwrap();
         assert!(!is_only_profile(&paths, 7).unwrap());
+    }
+
+    #[test]
+    fn legacy_routing_rejects_other_accounts_and_accepts_the_unambiguous_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = DataPaths::at(dir.path());
+        let conn = library(&paths);
+        conn.execute_batch(
+            "CREATE TABLE profile_games (game_id INTEGER, profile_id INTEGER);
+             CREATE TABLE bundle_keys (bundle_id INTEGER, owner_id INTEGER);
+             CREATE TABLE bundle_games (bundle_id INTEGER, game_id INTEGER);
+             INSERT INTO profiles (id, api_key, last_connected) VALUES (7, 'fixture-a', '1'), (8, 'fixture-b', '2');",
+        )
+        .unwrap();
+        assert!(legacy_routes_to(&paths, 10, 8).unwrap());
+        assert!(!legacy_routes_to(&paths, 10, 7).unwrap());
+        conn.execute_batch("INSERT INTO download_keys (id, game_id, owner_id) VALUES (1, 10, 7)").unwrap();
+        assert!(legacy_routes_to(&paths, 10, 7).unwrap());
+        assert!(!legacy_routes_to(&paths, 10, 8).unwrap());
+        conn.execute_batch("INSERT INTO bundle_keys VALUES (20, 8); INSERT INTO bundle_games VALUES (20, 10)").unwrap();
+        assert!(!legacy_routes_to(&paths, 10, 7).unwrap());
+        assert!(!legacy_routes_to(&paths, 10, 8).unwrap());
     }
 
     #[test]
