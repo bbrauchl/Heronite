@@ -63,11 +63,13 @@ impl ItchJob {
                 );
             }
         }
-        let (mut daemon, account) = library::signed_in(&self.paths, &butler)?;
         match el.kind {
             ElementKind::Install => {
                 let folder = Path::new(&el.params.path);
+                let profile = user::profile_lock(&self.paths)?;
+                let (mut daemon, account) = library::signed_in_locked(&self.paths, &butler)?;
                 let (queued, kept) = queue_install(&self.paths, &mut daemon, game_id, account.profile_id, folder, el.params.upload)?;
+                drop(profile);
                 if let Err(err) = download(&mut daemon, &queued, cancel, on_progress) {
                     remove_unfinished(&self.paths, game_id, &queued, folder);
                     return Err(err);
@@ -79,6 +81,7 @@ impl ItchJob {
                 Ok(())
             }
             ElementKind::Update => {
+                let (mut daemon, account) = library::signed_in(&self.paths, &butler)?;
                 let caves = files::caves_of(&self.paths, game_id)?;
                 anyhow::ensure!(!caves.is_empty(), tr!("The game is not installed"));
                 let updates = find_updates(&self.paths, &mut daemon, &caves, true)?;
@@ -153,7 +156,7 @@ fn queue_install(
     }
     std::fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
     let location = install_location(daemon, folder)?;
-    let found = files::fetch(daemon, game_id, profile_id)?;
+    let found = files::fetch(paths, daemon, game_id, profile_id)?;
     let game = found.get("game").filter(|g| !g.is_null()).cloned().context("itch.io has no such game")?;
     let uploads = files::candidates(&found, cfg!(windows));
     let picked = find_file(&uploads, upload)?;
@@ -199,10 +202,9 @@ pub struct InstallInfo {
 pub fn install_info(paths: &DataPaths, app_name: &str, file: Option<i64>, estimate_download: bool) -> Result<InstallInfo> {
     let game_id: i64 = app_name.parse().context("not an itch.io game")?;
     let butler = Butler::locate_or_install(paths)?;
-    let profile = user::profile_lock(paths)?;
+    let _profile = user::profile_lock(paths)?;
     let (mut daemon, account) = library::signed_in_locked(paths, &butler)?;
-    let uploads = files::candidates(&files::fetch(&mut daemon, game_id, account.profile_id)?, cfg!(windows));
-    drop(profile);
+    let uploads = files::candidates(&files::fetch(paths, &mut daemon, game_id, account.profile_id)?, cfg!(windows));
     let upload = find_file(&uploads, file)?;
     let id = files::id_of(upload).context("itch.io gave a file without an id")?;
     let external = cfg!(target_os = "linux")

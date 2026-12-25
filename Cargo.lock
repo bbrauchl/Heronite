@@ -3953,8 +3953,10 @@ name = "heronite-itch"
 version = "2.4.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "flate2",
+ "getrandom 0.3.4",
  "heronite-data",
  "heronite-epic",
  "heronite-i18n",
@@ -3966,6 +3968,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "url",
  "zip",
 ]
 
