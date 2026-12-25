@@ -2,7 +2,7 @@
 //! to suggest, the ones installed and the one Play starts.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use heronite_data::models::Extra;
@@ -11,6 +11,7 @@ use heronite_i18n::tr;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::archive;
 use crate::butler::{Butler, Daemon};
 use crate::db::{self, Cave};
 use crate::library;
@@ -33,9 +34,17 @@ pub struct GameFile {
     pub size: u64,
     /// The system it runs as here; `None` when the developer did not say.
     pub system: Option<System>,
+    supports_both: bool,
     /// Made for another processor (ARM): it does not run on this PC.
     pub foreign: bool,
     pub demo: bool,
+}
+
+impl GameFile {
+    /// Untagged uploads leave the platform choice to the player.
+    pub fn supports(&self, system: System) -> bool {
+        self.supports_both || self.system.is_none_or(|tagged| tagged == system)
+    }
 }
 
 /// An installed file of a game.
@@ -145,6 +154,7 @@ fn game_file(upload: &Value, windows: bool) -> Option<GameFile> {
         version: version.map(str::to_string),
         size: upload.get("size").and_then(Value::as_f64).filter(|v| *v > 0.).unwrap_or(0.) as u64,
         system: system_of(upload, windows),
+        supports_both: tagged(upload, "linux") && tagged(upload, "windows"),
         foreign: foreign(upload),
         demo: upload.get("demo").and_then(Value::as_bool).unwrap_or(false),
     })
@@ -199,11 +209,27 @@ pub(crate) struct Picks {
     /// Installs of a file the user chose over the suggested one: they get that file's new builds, never another file in its place.
     #[serde(default)]
     kept: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    local: BTreeMap<PathBuf, LocalProgram>,
     #[serde(flatten)]
     extra: Extra,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct LocalProgram {
+    relative: Option<PathBuf>,
+    windows: bool,
+}
+
 impl Picks {
+    pub(crate) fn is_local(&self, cave: &Cave) -> bool {
+        self.local.contains_key(&cave.folder)
+    }
+
+    pub(crate) fn has_selected_program(&self, cave: &Cave) -> bool {
+        self.local.get(&cave.folder).is_some_and(|local| local.relative.is_some())
+    }
+
     pub(crate) fn read(paths: &DataPaths) -> Self {
         let file = picks_file(paths);
         json_store::read(&file).unwrap_or_else(|err| {
@@ -223,6 +249,21 @@ fn picks_file(paths: &DataPaths) -> PathBuf {
 
 /// `caves` with the install Play starts first of its game's.
 pub(crate) fn main_first(mut caves: Vec<Cave>, picks: &Picks) -> Vec<Cave> {
+    for cave in &mut caves {
+        let Some(local) = picks.local.get(&cave.folder) else { continue };
+        cave.tagged_windows = Some(local.windows);
+        let selected = local.relative.as_deref().and_then(|relative| {
+            let relative = archive::safe_relative(relative.to_str()?).ok()?;
+            let folder = cave.folder.canonicalize().ok()?;
+            let path = folder.join(relative).canonicalize().ok()?;
+            (path.starts_with(&folder) && path.is_file()).then_some(path)
+        });
+        if let Some(path) = selected {
+            cave.program = Some(db::Program { path, windows: local.windows });
+        } else if local.relative.is_some() || cave.program.as_ref().is_some_and(|p| p.windows != local.windows) {
+            cave.program = None;
+        }
+    }
     caves.sort_by_key(|c| (c.game_id, picks.main.get(&c.game_id.to_string()) != Some(&c.id)));
     caves
 }
@@ -241,6 +282,21 @@ pub fn set_main(paths: &DataPaths, app_name: &str, cave: &str) -> Result<()> {
     pick(paths, game_id, cave, false)?;
     library::write_library(paths)?;
     Ok(())
+}
+
+/// Record the source before Butler can publish an install for this folder.
+pub(crate) fn save_local(paths: &DataPaths, folder: &Path, relative: Option<PathBuf>, windows: bool) -> Result<()> {
+    json_store::update::<Picks, _>(&picks_file(paths), |picks| {
+        picks.local.insert(folder.to_owned(), LocalProgram { relative, windows });
+        Ok(())
+    })
+}
+
+pub(crate) fn forget_local(paths: &DataPaths, folder: &Path) -> Result<()> {
+    json_store::update::<Picks, _>(&picks_file(paths), |picks| {
+        picks.local.remove(folder);
+        Ok(())
+    })
 }
 
 /// Saves `cave` as the install Play starts; `kept`: see [`Picks::kept`].
@@ -263,6 +319,7 @@ pub(crate) fn unpick(paths: &DataPaths, caves: &[Cave]) {
     let saved = json_store::update::<Picks, _>(&picks_file(paths), |picks| {
         picks.main.retain(|_, id| !gone(id));
         picks.kept.retain(|id| !gone(id));
+        picks.local.retain(|folder, _| !caves.iter().any(|c| c.folder == *folder));
         Ok(())
     });
     if let Err(err) = saved {
@@ -285,7 +342,7 @@ pub(crate) fn updates(found: &Value, caves: &[Cave], picks: &Picks) -> Vec<Updat
     let mut taken: BTreeSet<i64> = caves.iter().map(|c| c.upload_id).collect();
     let mut out = Vec::new();
     for update in found.get("updates").and_then(Value::as_array).into_iter().flatten() {
-        let Some(cave) = caves.iter().find(|c| c.id == text(update, "caveId")) else { continue };
+        let Some(cave) = caves.iter().find(|c| c.id == text(update, "caveId") && !picks.is_local(c)) else { continue };
         let choices = update.get("choices").and_then(Value::as_array).into_iter().flatten();
         let pick = choices
             .filter_map(|c| Some((id_of(c.get("upload")?)?, c)))
@@ -327,6 +384,50 @@ mod tests {
             tagged_windows: None,
             size: 0,
         }
+    }
+
+    #[test]
+    fn upload_platforms_keep_dual_and_untagged_files_available() {
+        let upload = |platforms| game_file(&json!({ "id": 1, "platforms": platforms }), false).unwrap();
+        let dual = upload(json!({ "linux": "all", "windows": "all" }));
+        assert!(dual.supports(System::Linux) && dual.supports(System::Windows));
+        let untagged = upload(json!({}));
+        assert!(untagged.supports(System::Linux) && untagged.supports(System::Windows));
+        let windows = upload(json!({ "windows": "all" }));
+        assert!(windows.supports(System::Windows) && !windows.supports(System::Linux));
+    }
+
+    #[test]
+    fn a_zip_program_is_saved_for_its_installation_only() {
+        let folder = tempfile::tempdir().unwrap();
+        let paths = DataPaths::at(folder.path());
+        let local_folder = folder.path().join("local");
+        std::fs::create_dir(&local_folder).unwrap();
+        std::fs::write(local_folder.join("Game.exe"), b"fixture").unwrap();
+        save_local(&paths, &local_folder, Some(PathBuf::from("Game.exe")), true).unwrap();
+        pick(&paths, 51, "local", true).unwrap();
+        let picks = Picks::read(&paths);
+        let cave = |id: &str| Cave {
+            id: id.into(),
+            game_id: 51,
+            upload_id: 21,
+            file: "Game.zip".into(),
+            folder: folder.path().join(id),
+            program: None,
+            tagged_windows: None,
+            size: 0,
+        };
+        let caves = main_first(vec![cave("download"), cave("local")], &picks);
+        assert_eq!(caves[0].id, "local");
+        assert_eq!(caves[0].program.as_ref().unwrap().path.file_name().unwrap(), "Game.exe");
+        assert!(caves[0].windows());
+        assert!(picks.is_local(&caves[0]));
+        assert!(caves[1].program.is_none());
+        assert!(!picks.is_local(&caves[1]));
+        std::fs::remove_file(local_folder.join("Game.exe")).unwrap();
+        let after = main_first(vec![cave("local")], &picks);
+        assert!(picks.has_selected_program(&after[0]));
+        assert!(after[0].program.is_none());
     }
 
     #[test]

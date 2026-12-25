@@ -4,14 +4,14 @@ use heronite_epic::util::file_size_local;
 use heronite_i18n::tr;
 use serde_json::Value;
 
-use super::{file_note, language_name, platform_name, text_of, StoreInstallDialog};
+use super::{file_note, itch_platform_items, language_name, platform_name, text_of, StoreInstallDialog};
 use crate::dialogs::DialogEvent;
 use crate::icons::Icon;
 use crate::services::downloads::Store;
 use crate::theme;
-use crate::ui::controls::{action_button, button, caption, card, checkbox, ButtonKind};
+use crate::ui::controls::{action_button, button, caption, card, checkbox, tabs, ButtonKind};
 use crate::ui::dialog::{dialog, DialogProps};
-use crate::ui::fields::{choose_path, meta_text, path_field, select_field, select_menu_field, SelectOption};
+use crate::ui::fields::{choose_path, labeled, meta_text, path_field, select_field, select_menu_field, SelectOption};
 use crate::ui::icon;
 
 impl StoreInstallDialog {
@@ -26,7 +26,11 @@ impl StoreInstallDialog {
                 .child(div().text_size(px(14.)).font_weight(theme::W_BOLD).text_color(theme::text_primary()).child(value))
         };
         let mut row = div().flex().flex_wrap().gap_x(px(28.)).gap_y(px(6.));
-        if self.info.is_some() {
+        if self.use_local_zip() {
+            if self.zip_programs().is_some() {
+                row = row.child(cell(Icon::FaHardDrive, tr!("Install size"), file_size_local(self.disk_bytes())));
+            }
+        } else if self.info.is_some() {
             row = row.child(cell(Icon::Download, tr!("Download size"), file_size_local(self.download_bytes()))).child(cell(
                 Icon::FaHardDrive,
                 tr!("Install size"),
@@ -362,12 +366,102 @@ impl StoreInstallDialog {
         Some(col)
     }
 
+    fn itch_platform_row(&self, cx: &mut Context<Self>) -> Div {
+        let weak = cx.entity().downgrade();
+        labeled(
+            tr!("Platform"),
+            tabs("itch-platform", &itch_platform_items(), self.itch_platform(), move |platform, _, cx| {
+                weak.update(cx, |this, cx| this.set_itch_platform(platform, cx)).ok();
+            }),
+        )
+    }
+
+    fn itch_source(&mut self, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.itch_platform_options() {
+            return None;
+        }
+        let Some(super::Loaded::Itch(info)) = &self.info else { return None };
+        let download = tr!("Download via itch.io API");
+        let archive = tr!("Use a downloaded ZIP");
+        let local = self.use_local_zip();
+        let mut rows = div().flex().flex_col().gap(px(10.)).child(select_field(
+            "itch-source",
+            Some(tr!("Install source")),
+            if local { archive } else { download },
+            false,
+            self.source_open,
+            vec![(download.into(), !local), (archive.into(), local)],
+            cx,
+            |this: &mut Self, _, cx| {
+                this.source_open = !this.source_open;
+                cx.notify();
+            },
+            |this: &mut Self, index, _, cx| this.set_local_source(index, cx),
+        ));
+        if !local {
+            if info.external {
+                rows = rows.child(meta_text(tr!("This file is hosted outside itch.io. Download the ZIP and select it here.")));
+            } else if !self.itch_upload_matches_platform() {
+                rows = rows.child(meta_text(tr!("No itch.io download is available for this platform.")));
+            } else if let Some(problem) = &info.problem {
+                rows = rows.child(meta_text(problem.clone()));
+            }
+            return Some(rows);
+        }
+        let path = self.zip_path.as_deref().and_then(std::path::Path::file_name).map(|p| p.to_string_lossy().into_owned());
+        rows = rows.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(button("itch-browse-zip", ButtonKind::Glass, tr!("Choose ZIP file")).on_click(cx.listener(|_, _, window, cx| {
+                    choose_path(window, cx, false, tr!("Choose ZIP file"), |this: &mut Self, path, _, cx| this.choose_zip(path.into(), cx));
+                })))
+                .children(path.map(meta_text)),
+        );
+        rows = rows.child(meta_text(tr!("Use a ZIP you trust. Heronite cannot verify that it matches the selected itch.io file.")));
+        if let Some(status) = self.zip_status() {
+            rows = rows.child(meta_text(status));
+        }
+        if let Some(programs) = self.zip_programs().filter(|p| p.len() > 1) {
+            let options = programs.iter().enumerate().map(|(i, name)| (name.clone().into(), self.zip_program == Some(i))).collect();
+            rows = rows.child(select_field(
+                "itch-zip-program",
+                Some(tr!("Launch program")),
+                self.zip_program.and_then(|i| programs.get(i)).map_or(tr!("Choose a program"), String::as_str),
+                false,
+                self.zip_program_open,
+                options,
+                cx,
+                |this: &mut Self, _, cx| {
+                    this.zip_program_open = !this.zip_program_open;
+                    cx.notify();
+                },
+                |this: &mut Self, index, _, cx| {
+                    this.zip_program = Some(index);
+                    this.zip_program_open = false;
+                    cx.notify();
+                },
+            ));
+        }
+        Some(rows)
+    }
+
     fn install_body(&mut self, cx: &mut Context<Self>) -> Div {
         let mut body = div().flex().flex_col().gap(px(14.));
+        if self.itch_platform_options() {
+            body = body.child(self.itch_platform_row(cx));
+            if self.itch_web() {
+                return body;
+            }
+        }
         body = body.children(self.choice_row(cx));
         body = body.children(self.version_row(cx));
         body = body.children(self.file_row(cx));
-        body = body.child(self.size_row());
+        body = body.children(self.itch_source(cx));
+        if !self.itch_platform_options() || self.info.is_none() || self.use_local_zip() || self.itch_upload_matches_platform() {
+            body = body.child(self.size_row());
+        }
         let has = !text_of(&self.path, cx).is_empty();
         body = body.child(path_field(
             "store-path-pick",
@@ -432,6 +526,14 @@ impl Render for StoreInstallDialog {
                 tr!("Import"),
                 !text_of(&self.import_path, cx).is_empty(),
                 cx.listener(|this, _, _, cx| this.import(cx)),
+            )
+        } else if self.itch_web() {
+            action_button(
+                "store-open-itch-web",
+                ButtonKind::Primary,
+                tr!("Open in browser"),
+                self.itch_web_url().is_some(),
+                cx.listener(|this, _, _, cx| this.open_itch_web(cx)),
             )
         } else {
             action_button(
