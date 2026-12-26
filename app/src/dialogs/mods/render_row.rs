@@ -268,6 +268,9 @@ impl ModsPanel {
             }
             if let Some(options) = options {
                 row = row.child(self.fluffy_group_options(v, options, paused, cx));
+            } else if files.iter().any(|(_, entry)| entry.fluffy.is_some()) {
+                let ids = files.iter().map(|(_, entry)| entry.id.as_str()).collect::<Vec<_>>();
+                row = row.child(self.fluffy_options(v, &ids, paused, cx));
             }
             let mut downloads = div().flex().flex_col().gap(px(3.)).mx(px(6.)).ml(px(20.)).mb(px(8.));
             if options.is_some() && !files.is_empty() {
@@ -275,14 +278,11 @@ impl ModsPanel {
             }
             for &(index, entry) in files {
                 let by = needed.get(&entry.id).map(Vec::as_slice).unwrap_or(&[]);
+                let kind = if entry.fluffy.is_some() { ModRowKind::ManagedDownload } else { kind };
                 downloads = downloads.child(self.mod_row(v, index, entry, by, kind, true, cx));
             }
             if !files.is_empty() {
                 row = row.child(downloads);
-            }
-            if options.is_none() && files.iter().any(|(_, entry)| entry.fluffy.is_some()) {
-                let ids = files.iter().map(|(_, entry)| entry.id.as_str()).collect::<Vec<_>>();
-                row = row.child(self.fluffy_options(v, &ids, paused, cx));
             }
         }
         row

@@ -139,6 +139,9 @@ pub struct ModsPanel {
     expanded: HashSet<String>,
     configuring: Option<String>,
     fluffy_submenus: HashSet<(String, usize)>,
+    fluffy_focus: Option<(String, String)>,
+    fluffy_screenshot: Option<render_fluffy::Screenshot>,
+    content_width: f32,
     checking: HashSet<String>,
     debug_tip: Option<render_support::Tip>,
     naming_overwrite: Option<Entity<InputState>>,
@@ -154,7 +157,7 @@ pub(super) struct Parts {
     pub header: Div,
     pub body: AnyElement,
     pub footer: Option<AnyElement>,
-    pub menu: Option<AnyElement>,
+    pub overlay: Option<AnyElement>,
 }
 
 impl ModsPanel {
@@ -193,6 +196,9 @@ impl ModsPanel {
             expanded: HashSet::new(),
             configuring: None,
             fluffy_submenus: HashSet::new(),
+            fluffy_focus: None,
+            fluffy_screenshot: None,
+            content_width: 0.,
             checking: HashSet::new(),
             debug_tip: None,
             naming_overwrite: None,
@@ -218,7 +224,8 @@ impl ModsPanel {
 
     /// Esc closes what is open inside the drawer first. True when it did.
     pub fn on_escape(&mut self, cx: &mut Context<Self>) -> bool {
-        let used = self.menu.take().is_some()
+        let used = self.fluffy_screenshot.take().is_some()
+            || self.menu.take().is_some()
             || self.rename.take().is_some()
             || self.confirm.take().is_some()
             || self.naming_overwrite.take().is_some();
@@ -265,6 +272,7 @@ impl ModsPanel {
         self.tab = tab;
         self.menu = None;
         self.confirm = None;
+        self.fluffy_screenshot = None;
         if tab == Tab::Browse {
             self.browse_shown(cx);
         }
@@ -307,7 +315,8 @@ impl ModsPanel {
             .child(switch)
     }
 
-    pub(in crate::dialogs) fn render_parts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Parts {
+    pub(in crate::dialogs) fn render_parts(&mut self, content_width: f32, window: &mut Window, cx: &mut Context<Self>) -> Parts {
+        self.content_width = content_width;
         self.images.update(cx, |im, _| im.frame(window));
         let view = self.snapshot(cx);
         let tab_items: Vec<(Tab, &'static str, Icon)> =
@@ -339,8 +348,8 @@ impl ModsPanel {
             .child(body);
 
         let footer = (self.tab == Tab::Installed).then(|| self.render_footer(view.as_ref(), cx).into_any_element());
-        let menu = view.as_ref().and_then(|v| self.render_row_menu(v, cx));
-        Parts { header, body: body.into_any_element(), footer, menu }
+        let overlay = self.fluffy_screenshot_dialog(window, cx).or_else(|| view.as_ref().and_then(|v| self.render_row_menu(v, cx)));
+        Parts { header, body: body.into_any_element(), footer, overlay }
     }
 
     fn render_loading(&self) -> Div {

@@ -378,13 +378,16 @@ impl Render for GameSettingsDialog {
             self.search.update(cx, |s, cx| s.set_value("", window, cx));
         }
         let width = self.drawer_width(window);
-        let mods =
-            self.mods.as_ref().filter(|_| self.showing_mods(cx)).map(|mods| mods.update(cx, |mods, cx| mods.render_parts(window, cx)));
-        let (mods_header, mods_body, mods_footer, mods_menu) =
-            mods.map_or((None, None, None, None), |parts| (Some(parts.header), Some(parts.body), parts.footer, parts.menu));
-        let showing_mods = mods_body.is_some();
         let column = width >= MENU_MIN_W;
         self.content_w = if column { width - menu::W } else { width };
+        let mods = self
+            .mods
+            .as_ref()
+            .filter(|_| self.showing_mods(cx))
+            .map(|mods| mods.update(cx, |mods, cx| mods.render_parts(self.content_w, window, cx)));
+        let (mods_header, mods_body, mods_footer, mods_overlay) =
+            mods.map_or((None, None, None, None), |parts| (Some(parts.header), Some(parts.body), parts.footer, parts.overlay));
+        let showing_mods = mods_body.is_some();
         let details = self.shows_details(cx);
         let content = match mods_body {
             Some(body) => body,
@@ -472,7 +475,7 @@ impl Render for GameSettingsDialog {
             Some(Nested::CustomFields(v, _)) => Some(v.clone().into()),
             None => None,
         };
-        div().absolute().inset_0().child(main).children(mods_menu).children(nested).into_any_element()
+        div().absolute().inset_0().child(main).children(mods_overlay).children(nested).into_any_element()
     }
 }
 
