@@ -611,7 +611,7 @@ impl ModsPanel {
         } else {
             None
         };
-        let mut badge = |direction, text, color| {
+        let badge = |direction, text, color| {
             let gpui_id = SharedString::from(if grouped { format!("mods-conf-{direction}-{id}") } else { format!("mods-conf-{id}") });
             let id = id.to_string();
             div()
