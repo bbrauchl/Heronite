@@ -209,6 +209,12 @@ impl ModsPanel {
             ))
         };
         let configuring = self.configuring.as_deref() == Some(id.as_str());
+        let conflicts =
+            v.g.conflicts
+                .as_ref()
+                .and_then(|c| c.per_group.get(&id))
+                .filter(|c| !paused && (!c.overrides.is_empty() || !c.overridden_by.is_empty()));
+        let expanded = self.expanded.contains(&id);
         let thumb = self.thumb(first, cx);
         let mut meta = row_meta().child(metadata_badge(
             format!("mods-source-{id}"),
@@ -228,6 +234,9 @@ impl ModsPanel {
         if let Some(author) = author {
             meta = meta.child(div().min_w_0().max_w(px(150.)).truncate().child(author.to_string()));
         }
+        if let Some(c) = conflicts {
+            meta = meta.children(self.conflict_badges(&id, c, expanded, true, cx));
+        }
         row = row.child(
             div()
                 .flex()
@@ -241,6 +250,11 @@ impl ModsPanel {
                 .child(self.configure_button(id.clone(), configuring, cx))
                 .child(self.more_button(&id, cx)),
         );
+        if expanded {
+            if let Some(c) = conflicts {
+                row = row.child(conflict_list(&v.g, c));
+            }
+        }
         if configuring {
             if paused {
                 row = row.child(
@@ -431,7 +445,7 @@ impl ModsPanel {
             );
         }
         if let Some(c) = conflicts {
-            meta = meta.children(self.conflict_badge(&id, c, expanded, cx));
+            meta = meta.children(self.conflict_badges(&id, c, expanded, false, cx));
         }
         if !needed.is_empty() {
             meta = meta
@@ -588,20 +602,20 @@ impl ModsPanel {
         }
     }
 
-    fn conflict_badge(&self, id: &str, c: &ModConflicts, expanded: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (text, color) = if c.fully_overridden {
-            (tr!("Fully overridden").to_string(), theme::warning())
+    fn conflict_badges(&self, id: &str, c: &ModConflicts, expanded: bool, grouped: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut badges = Vec::new();
+        let warning = if c.fully_overridden {
+            Some(tr!("Fully overridden").to_string())
         } else if !c.overridden_by.is_empty() {
-            (tr!("Overridden by {n}", n = c.overridden_by.len()), theme::warning())
-        } else if !c.overrides.is_empty() {
-            (tr!("Overrides {n}", n = c.overrides.len()), theme::accent())
+            Some(tr!("Overridden by {n}", n = c.overridden_by.len()))
         } else {
-            return None;
+            None
         };
-        let id = id.to_string();
-        Some(
+        let mut badge = |direction, text, color| {
+            let gpui_id = SharedString::from(if grouped { format!("mods-conf-{direction}-{id}") } else { format!("mods-conf-{id}") });
+            let id = id.to_string();
             div()
-                .id(SharedString::from(format!("mods-conf-{id}")))
+                .id(gpui_id)
                 .flex_none()
                 .cursor_pointer()
                 .opacity(if expanded { 1. } else { 0.92 })
@@ -613,8 +627,15 @@ impl ModsPanel {
                     }
                     cx.notify();
                 }))
-                .into_any_element(),
-        )
+                .into_any_element()
+        };
+        if !c.overrides.is_empty() && (grouped || warning.is_none()) {
+            badges.push(badge("wins", tr!("Overrides {n}", n = c.overrides.len()), theme::accent()));
+        }
+        if let Some(text) = warning {
+            badges.push(badge("loses", text, theme::warning()));
+        }
+        badges
     }
 }
 
