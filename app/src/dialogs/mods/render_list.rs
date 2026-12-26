@@ -1,8 +1,10 @@
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use heronite_i18n::{tr, trn};
+use heronite_mods::fluffy::{self, InstalledGroup};
 
 use super::browse::Source;
+use super::render_row::ModRowKind;
 use super::{format, Confirm, ModsDialog, Tab, View};
 use crate::icons::Icon;
 use crate::theme;
@@ -21,7 +23,13 @@ impl ModsDialog {
         if v.g.list.mods.is_empty() {
             return if v.jobs.is_empty() { col.child(self.empty_state(v, cx)) } else { col.child(self.overwrite_card(v, window, cx)) };
         }
-        let hint = tr!("A mod lower in the list wins a file when two have it");
+        let groups = fluffy::installed_groups(&v.g.list, fluffy::supported(v.g.info.steam_app_id.as_deref(), &v.g.info.title));
+        let numbered = groups.iter().any(|group| !group.is_standalone(&v.g.list));
+        let hint = if numbered {
+            tr!("Higher load order positions win file conflicts")
+        } else {
+            tr!("A mod lower in the list wins a file when two have it")
+        };
         col = col.child(
             div()
                 .flex()
@@ -31,20 +39,29 @@ impl ModsDialog {
                 .child(caption(tr!("Load order")).m_0().mt(px(4.)))
                 .child(div().min_w_0().truncate().text_size(px(12.)).text_color(theme::text_dim()).child(hint)),
         );
-        col = col.child(self.mod_list(v, window, cx));
+        col = col.child(self.mod_list(v, groups, numbered, cx));
+        if v.g.list.mods.iter().any(|mod_entry| mod_entry.fluffy.is_some()) || !v.g.list.fluffy_presets.is_empty() {
+            col = col.child(self.fluffy_presets(v, cx));
+        }
         col.child(self.overwrite_card(v, window, cx))
     }
 
-    fn mod_list(&mut self, v: &View, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn mod_list(&mut self, v: &View, groups: Vec<InstalledGroup<'_>>, numbered: bool, cx: &mut Context<Self>) -> Div {
         let needed = super::render_row::needed_by(&v.g);
         let mut card = card_box().px(px(6.)).py(px(4.));
-        let n = v.g.list.mods.len();
-        for (i, m) in v.g.list.mods.iter().enumerate() {
+        for (i, group) in groups.into_iter().enumerate() {
             if i > 0 {
                 card = card.child(div().h(px(1.)).mx(px(8.)).bg(theme::row_separator()));
             }
-            let by = needed.get(&m.id).map(Vec::as_slice).unwrap_or(&[]);
-            card = card.child(self.mod_row(v, i, n, m, by, window, cx));
+            let standalone = group.is_standalone(&v.g.list);
+            card = match group {
+                InstalledGroup::Downloads(files) if standalone => {
+                    let (index, m) = files[0];
+                    let by = needed.get(&m.id).map(Vec::as_slice).unwrap_or(&[]);
+                    card.child(self.mod_row(v, index, m, by, ModRowKind::Standalone, numbered, cx))
+                }
+                group => card.child(self.group_row(v, group, &needed, cx)),
+            };
         }
         card
     }

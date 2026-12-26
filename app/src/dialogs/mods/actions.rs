@@ -56,15 +56,13 @@ impl ModsDialog {
         self.service.update(cx, |s, cx| s.set_enabled(&key, id, on, cx));
     }
 
-    pub(super) fn move_to(&mut self, id: &str, index: usize, cx: &mut Context<Self>) {
-        let key = self.key.clone();
-        self.service.update(cx, |s, cx| s.move_mod(&key, id, index, cx));
-    }
-
     pub(super) fn remove_mod(&mut self, id: &str, cx: &mut Context<Self>) {
         let key = self.key.clone();
         self.confirm = None;
         self.expanded.remove(id);
+        if self.configuring.as_deref() == Some(id) {
+            self.configuring = None;
+        }
         self.service.update(cx, |s, cx| s.remove(&key, id, cx));
         cx.notify();
     }

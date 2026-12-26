@@ -25,16 +25,20 @@ pub struct Conflicts {
 /// Compares the files of the enabled mods (paths compared ignoring case, as
 /// the game would see them).
 pub fn compute(dirs: &GameDirs, list: &ModList) -> Conflicts {
-    let mods: Vec<&str> = list.enabled().map(|m| m.id.as_str()).collect();
+    let layers = crate::fluffy::enabled_layers(list);
+    let mut mods: Vec<&str> = layers.iter().map(|layer| layer.entry.id.as_str()).collect();
+    mods.dedup();
     // Lower-cased path to the mods that have it, in load order.
     let mut owners: HashMap<String, Vec<u32>> = HashMap::new();
     let mut counts = vec![0usize; mods.len()];
-    for (i, id) in mods.iter().enumerate() {
-        walk_files(&dirs.mod_dir(id), &mut |rel, _| {
-            counts[i] += 1;
+    let positions: HashMap<_, _> = mods.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+    for layer in layers {
+        let i = positions[layer.entry.id.as_str()];
+        walk_files(&layer.path(dirs), &mut |rel, _| {
             let list = owners.entry(rel.to_lowercase()).or_default();
             if list.last() != Some(&(i as u32)) {
                 list.push(i as u32);
+                counts[i] += 1;
             }
         });
     }

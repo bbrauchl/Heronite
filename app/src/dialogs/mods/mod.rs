@@ -5,6 +5,7 @@ mod fixture;
 mod format;
 mod game_tab;
 mod render_browse;
+mod render_fluffy;
 mod render_game;
 mod render_jobs;
 mod render_list;
@@ -102,6 +103,7 @@ impl View {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Confirm {
     Remove(String),
+    RemoveGroup(String),
     ClearOverwrite,
     ForgetGame,
 }
@@ -128,9 +130,12 @@ pub struct ModsDialog {
     rename: Option<Rename>,
     confirm: Option<Confirm>,
     expanded: HashSet<String>,
+    configuring: Option<String>,
+    fluffy_submenus: HashSet<(String, usize)>,
     checking: HashSet<String>,
     debug_tip: Option<render_support::Tip>,
     naming_overwrite: Option<Entity<InputState>>,
+    preset_name: Entity<InputState>,
     browse: browse::Browse,
     links: game_tab::LinksForm,
     fixture: Option<fixture::Fixture>,
@@ -161,6 +166,7 @@ impl ModsDialog {
         }
         let browse = browse::Browse::new(window, cx);
         let links = game_tab::LinksForm::new(window, cx);
+        let preset_name = crate::ui::fields::new_input(window, cx, "", tr!("Loadout name"));
         let mut this = Self {
             key: game.key.clone(),
             game,
@@ -172,9 +178,12 @@ impl ModsDialog {
             rename: None,
             confirm: None,
             expanded: HashSet::new(),
+            configuring: None,
+            fluffy_submenus: HashSet::new(),
             checking: HashSet::new(),
             debug_tip: None,
             naming_overwrite: None,
+            preset_name,
             browse,
             links,
             fixture,

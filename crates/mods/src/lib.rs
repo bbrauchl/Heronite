@@ -9,6 +9,7 @@ pub mod deploy;
 pub mod deployment;
 pub mod download;
 mod file_swap;
+pub mod fluffy;
 pub mod fomod;
 mod fsutil;
 pub mod games;

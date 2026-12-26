@@ -282,7 +282,7 @@ impl ModsService {
     /// Number of mods and of enabled mods of a game whose list is loaded (the Focus panel's row; `None` = not loaded or no mods).
     pub fn counts(&self, game_key: &str) -> Option<(usize, usize)> {
         let counted = match self.games.get(game_key) {
-            Some(g) => (g.list.mods.len(), g.list.mods.iter().filter(|m| m.enabled).count()),
+            Some(g) => (g.list.mods.len(), g.list.enabled().count()),
             None => *self.counts.get(game_key)?,
         };
         (counted.0 > 0).then_some(counted)
@@ -379,11 +379,6 @@ impl ModsService {
 
     pub fn set_enabled(&mut self, game_key: &str, mod_id: &str, on: bool, cx: &mut Context<Self>) {
         self.edit_enabled(game_key, mod_id, on, cx);
-    }
-
-    /// Moves a mod to `to_index` of the load order.
-    pub fn move_mod(&mut self, game_key: &str, mod_id: &str, to_index: usize, cx: &mut Context<Self>) {
-        self.edit_move(game_key, mod_id, to_index, cx);
     }
 
     pub fn rename(&mut self, game_key: &str, mod_id: &str, name: String, cx: &mut Context<Self>) {

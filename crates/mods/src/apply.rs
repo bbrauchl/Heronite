@@ -79,16 +79,16 @@ pub fn apply(req: &ApplyRequest, progress: &mut dyn FnMut(Progress), cancel: &At
     }
     let failed = |e: String| tr!("Mods could not be applied: {error}", error = e);
 
-    let enabled: Vec<_> = list.enabled().collect();
+    let enabled = crate::fluffy::enabled_layers(&list);
     let mut layers: Vec<PathBuf> = Vec::new();
     let mut missing: Vec<&str> = Vec::new();
-    for m in &enabled {
-        let dir = dirs.mod_dir(&m.id);
+    for layer in &enabled {
+        let dir = layer.path(&dirs);
         if dir.is_dir() {
             layers.push(dir);
         } else {
-            log::warn!("mods: the folder of {} is missing ({})", m.id, dir.display());
-            missing.push(if m.name.trim().is_empty() { &m.id } else { &m.name });
+            log::warn!("mods: the folder of {} is missing ({})", layer.name(), dir.display());
+            missing.push(if layer.name().trim().is_empty() { layer.entry.id.as_str() } else { layer.name() });
         }
     }
     // A game whose saves expect its mods must not start without some of them.
@@ -158,11 +158,12 @@ pub fn apply(req: &ApplyRequest, progress: &mut dyn FnMut(Progress), cancel: &At
     };
     #[cfg(windows)]
     let (deployment, how) = deploy_files(&dirs, req.game_dir, &layers).map_err(failed)?;
-    let mut summary = format!("Mods: {} of {} enabled, {how}{summary}", layers.len(), list.mods.len());
+    let enabled_mods = enabled.iter().map(|layer| &layer.entry.id).collect::<std::collections::HashSet<_>>().len();
+    let mut summary = format!("Mods: {} of {} enabled, {how}{summary}", enabled_mods, list.mods.len());
 
     // Looked at again now, not only at install: mods installed before a DLL
     // was known as a proxy get their override too.
-    let mut dlls: Vec<String> = enabled.iter().flat_map(|m| m.dll_overrides.iter().map(|d| d.to_lowercase())).collect();
+    let mut dlls: Vec<String> = enabled.iter().flat_map(|layer| layer.dll_overrides().iter().map(|d| d.to_lowercase())).collect();
     dlls.extend(layers.iter().flat_map(|l| crate::install::proxy_dlls(l, &exe_dirs)));
     dlls.sort();
     dlls.dedup();
