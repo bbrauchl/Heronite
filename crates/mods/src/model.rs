@@ -208,35 +208,6 @@ pub enum ModSource {
     },
 }
 
-#[cfg(test)]
-mod project_tests {
-    use super::*;
-
-    #[test]
-    fn repeated_nexus_downloads_group_without_renaming_or_reordering_layers() {
-        let nexus = |id: &str, domain: &str, mod_id, file_id| ModEntry {
-            id: id.into(),
-            name: "Shared title".into(),
-            source: ModSource::Nexus { domain: domain.into(), mod_id, file_id },
-            enabled: true,
-            ..Default::default()
-        };
-        let mut list = ModList::new("g", "Rise");
-        list.mods = vec![
-            nexus("base", "monsterhunterrise", 5, 10),
-            nexus("unrelated", "monsterhunterrise", 9, 10),
-            ModEntry { archive: Some("Color option-5-1-0-123456.zip".into()), ..nexus("option", "MonsterHunterRise", 5, 11) },
-            nexus("different-domain", "anothergame", 5, 11),
-        ];
-        let groups = ModList::group_downloads(list.mods.iter().enumerate(), true);
-        assert_eq!(groups.len(), 3);
-        assert_eq!(groups[0].iter().map(|(position, m)| (*position, m.id.as_str())).collect::<Vec<_>>(), [(0, "base"), (2, "option")]);
-        assert_eq!(groups[0][1].1.download_name(), "Color option");
-        assert_eq!(ModList::group_downloads(list.mods.iter().enumerate(), false).len(), 4);
-        assert_eq!(list.enabled().map(|entry| entry.id.as_str()).collect::<Vec<_>>(), ["base", "unrelated", "option", "different-domain"]);
-    }
-}
-
 impl ModSource {
     pub fn nexus_project(&self) -> Option<(String, u64)> {
         match self {
@@ -310,5 +281,34 @@ impl Progress {
     /// 0.0..=1.0, `None` while the total is unknown.
     pub fn fraction(self) -> Option<f32> {
         (self.total > 0).then(|| (self.done as f64 / self.total as f64).clamp(0.0, 1.0) as f32)
+    }
+}
+
+#[cfg(test)]
+mod project_tests {
+    use super::*;
+
+    #[test]
+    fn repeated_nexus_downloads_group_without_renaming_or_reordering_layers() {
+        let nexus = |id: &str, domain: &str, mod_id, file_id| ModEntry {
+            id: id.into(),
+            name: "Shared title".into(),
+            source: ModSource::Nexus { domain: domain.into(), mod_id, file_id },
+            enabled: true,
+            ..Default::default()
+        };
+        let mut list = ModList::new("g", "Rise");
+        list.mods = vec![
+            nexus("base", "monsterhunterrise", 5, 10),
+            nexus("unrelated", "monsterhunterrise", 9, 10),
+            ModEntry { archive: Some("Color option-5-1-0-123456.zip".into()), ..nexus("option", "MonsterHunterRise", 5, 11) },
+            nexus("different-domain", "anothergame", 5, 11),
+        ];
+        let groups = ModList::group_downloads(list.mods.iter().enumerate(), true);
+        assert_eq!(groups.len(), 3);
+        assert_eq!(groups[0].iter().map(|(position, m)| (*position, m.id.as_str())).collect::<Vec<_>>(), [(0, "base"), (2, "option")]);
+        assert_eq!(groups[0][1].1.download_name(), "Color option");
+        assert_eq!(ModList::group_downloads(list.mods.iter().enumerate(), false).len(), 4);
+        assert_eq!(list.enabled().map(|entry| entry.id.as_str()).collect::<Vec<_>>(), ["base", "unrelated", "option", "different-domain"]);
     }
 }
