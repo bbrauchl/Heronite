@@ -24,7 +24,7 @@ impl ModsProbe {
         if !list.applies() {
             return Self { game_dir: None, layers: Vec::new() };
         }
-        let layers = list.enabled().map(|m| dirs.mod_dir(&m.id)).collect();
+        let layers = heronite_mods::fluffy::enabled_layers(&list).iter().map(|layer| layer.path(&dirs)).collect();
         Self { game_dir: facts::resolve(paths, game).dir, layers }
     }
 

@@ -101,6 +101,23 @@ pub fn move_mod(list: &mut ModList, id: &str, to_index: usize) {
     list.mods.insert(to_index.min(list.mods.len()), entry);
 }
 
+/// Move downloads together, preserving their current order. Resolve the
+/// destination by ID so edits during a drag cannot change the target.
+pub fn move_mods(list: &mut ModList, ids: &[String], target: &str, after: bool) -> bool {
+    let ids: std::collections::HashSet<_> = ids.iter().map(String::as_str).collect();
+    let Some(anchor) = list.mods.iter().position(|entry| entry.id == target && !ids.contains(target)) else { return false };
+    let insert_at = list.mods[..anchor + usize::from(after)].iter().filter(|entry| !ids.contains(entry.id.as_str())).count();
+    let positions = list.mods.iter().enumerate().filter_map(|(i, entry)| ids.contains(entry.id.as_str()).then_some(i));
+    if positions.zip(insert_at..).all(|(current, desired)| current == desired) {
+        return false;
+    }
+    let (moving, mut rest): (Vec<_>, Vec<_>) =
+        std::mem::take(&mut list.mods).into_iter().partition(|entry| ids.contains(entry.id.as_str()));
+    rest.splice(insert_at..insert_at, moving);
+    list.mods = rest;
+    true
+}
+
 pub fn rename_mod(list: &mut ModList, id: &str, name: &str) {
     let name = name.trim();
     if let (Some(m), false) = (list.get_mut(id), name.is_empty()) {
@@ -111,7 +128,16 @@ pub fn rename_mod(list: &mut ModList, id: &str, name: &str) {
 /// Removes the mod: its folder, its archive in `downloads/` when no other mod
 /// uses it, and its entry; saves the list.
 pub fn remove_mod(dirs: &GameDirs, list: &mut ModList, id: &str) -> io::Result<()> {
-    let Some(at) = list.mods.iter().position(|m| m.id == id) else { return Ok(()) };
+    if delete_mod(dirs, list, id)? {
+        save(dirs, list)?;
+    }
+    Ok(())
+}
+
+/// Deletes one download and updates the caller's list. The caller saves the
+/// list after any other downloads in the same operation have been processed.
+pub fn delete_mod(dirs: &GameDirs, list: &mut ModList, id: &str) -> io::Result<bool> {
+    let Some(at) = list.mods.iter().position(|m| m.id == id) else { return Ok(false) };
     remove_any(&dirs.mod_dir(id))?;
     let entry = list.mods.remove(at);
     if let Some(archive) = entry.archive.as_deref().filter(|a| is_plain_name(a)) {
@@ -119,7 +145,7 @@ pub fn remove_mod(dirs: &GameDirs, list: &mut ModList, id: &str) -> io::Result<(
             let _ = remove_any(&dirs.downloads().join(archive));
         }
     }
-    save(dirs, list)
+    Ok(true)
 }
 
 fn is_plain_name(name: &str) -> bool {
@@ -218,6 +244,20 @@ mod tests {
         rename_mod(&mut list, "b", "  Better  ");
         rename_mod(&mut list, "c", "  ");
         assert_eq!((list.mods[1].name.as_str(), list.mods[2].name.as_str()), ("Better", "c"));
+    }
+
+    #[test]
+    fn moves_group_members_together_without_reversing_them() {
+        let mut list = ModList::new("g", "G");
+        list.mods = ["a", "b", "c", "d", "e"].into_iter().map(entry).collect();
+        let group = ["c".to_string(), "a".to_string()];
+        let order = |list: &ModList| list.mods.iter().map(|entry| entry.id.as_str()).collect::<String>();
+        assert!(move_mods(&mut list, &group, "d", true));
+        assert_eq!(order(&list), "bdace");
+        assert!(move_mods(&mut list, &group, "b", false));
+        assert_eq!(order(&list), "acbde");
+        assert!(!move_mods(&mut list, &group, "b", false));
+        assert!(!move_mods(&mut list, &group, "c", true));
     }
 
     #[test]
