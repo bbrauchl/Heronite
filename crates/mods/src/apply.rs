@@ -292,4 +292,89 @@ mod tests {
         assert_eq!(fs::read_to_string(game.join("Data/base.txt")).unwrap(), "game");
         assert_eq!(fs::read_to_string(appdata.join("Plugins.txt")).unwrap(), "*Mine.esp\r\n");
     }
+
+    #[test]
+    fn legacy_mods_deploy_with_fluffy_options_and_survive_pausing_the_group() {
+        use crate::fluffy::{self, Part};
+
+        let t = tempfile::tempdir().unwrap();
+        let root = ModsRoot::at(t.path().join("mods"));
+        let dirs = root.game("rise");
+        let game = t.path().join("game");
+        put(game.join("MonsterHunterRise.exe"), "fixture executable");
+        put(game.join("natives/STM/data.bin"), "base game");
+        put(
+            dirs.list_file(),
+            r#"{"format":1,"gameKey":"rise","title":"Monster Hunter Rise","active":true,"mods":[
+                {"id":"framework","name":"Framework","enabled":true,"source":{"kind":"file"},"dllOverrides":["dinput8"]},
+                {"id":"old-loose","name":"Old loose mod","enabled":true,"source":{"kind":"file"}},
+                {"id":"disabled","name":"Disabled old mod","enabled":false,"source":{"kind":"file"}}
+            ]}"#,
+        );
+        put(dirs.mod_dir("framework").join("dinput8.dll"), "legacy proxy");
+        put(dirs.mod_dir("framework").join("reframework/autorun/existing.lua"), "legacy script");
+        put(dirs.mod_dir("old-loose").join("natives/STM/data.bin"), "legacy loose file");
+        put(dirs.mod_dir("disabled").join("disabled.txt"), "must stay disabled");
+        let mut list = store::load(&dirs);
+        assert_eq!(list.enabled().map(|entry| entry.id.as_str()).collect::<Vec<_>>(), ["framework", "old-loose"]);
+        list.mods.push(ModEntry {
+            id: "colors".into(),
+            name: "Colors".into(),
+            enabled: true,
+            fluffy: Some(vec![
+                Part { key: "blue".into(), name: "Blue".into(), bundle: Some("Colors".into()), enabled: true, ..Default::default() },
+                Part { key: "red".into(), name: "Red".into(), bundle: Some("Colors".into()), ..Default::default() },
+            ]),
+            ..Default::default()
+        });
+        let layer = |index| fluffy::part_dir(&dirs.mod_dir("colors"), index).join("files");
+        put(layer(0).join("natives/STM/data.bin"), "selected Fluffy option");
+        put(layer(1).join("natives/STM/data.bin"), "unselected Fluffy option");
+        put(layer(1).join("unselected.txt"), "must stay disabled");
+        store::save(&dirs, &list).unwrap();
+        let read = |path: &str| fs::read_to_string(game.join(path)).unwrap();
+        let assert_restored = || {
+            assert_eq!(read("natives/STM/data.bin"), "base game");
+            assert!(!game.join("dinput8.dll").exists());
+            assert!(!game.join("reframework").exists());
+        };
+        let assert_deployed = |winner| {
+            assert_eq!(read("natives/STM/data.bin"), winner);
+            assert_eq!(read("dinput8.dll"), "legacy proxy");
+            assert_eq!(read("reframework/autorun/existing.lua"), "legacy script");
+            assert!(!game.join("disabled.txt").exists());
+            assert!(!game.join("unselected.txt").exists());
+        };
+        let group = fluffy::installed_groups(&list, true).into_iter().find(|group| group.name() == "Colors").unwrap();
+        let mut paused = list.clone();
+        paused.paused_groups.insert(group.id());
+        let states = [(&list, "selected Fluffy option"), (&paused, "legacy loose file")];
+        for (list, winner) in states {
+            let paths: Vec<_> = fluffy::enabled_layers(list).into_iter().map(|layer| layer.path(&dirs)).collect();
+            let deployed = crate::journal_deploy::deploy(&dirs, &game, &paths).unwrap();
+            assert_deployed(winner);
+            deployed.restore().unwrap();
+            assert_restored();
+        }
+
+        #[cfg(not(windows))]
+        if can_mount() {
+            let req = ApplyRequest {
+                root: &root,
+                tools_bin: t.path(),
+                game_key: "rise",
+                game_dir: &game,
+                home: None,
+                known: find(Some("1446780"), ""),
+            };
+            for (list, winner) in states {
+                store::save(&dirs, list).unwrap();
+                let mounted = apply(&req, &mut |_| {}, &AtomicBool::new(false)).unwrap().unwrap();
+                assert_eq!(mounted.env, [("WINEDLLOVERRIDES".into(), "dinput8=n,b".into())]);
+                assert_deployed(winner);
+                drop(mounted);
+                assert_restored();
+            }
+        }
+    }
 }

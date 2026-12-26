@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use heronite_i18n::tr;
 use heronite_installer::engine::CANCELLED;
 
-use crate::fluffy::{self, SourcePart};
+use crate::fluffy::{self, Payload, SourcePart};
 use crate::fsutil::{entries, extension, remove_any};
 use crate::games::{Kind, Profile};
 use crate::model::{CopyRule, ModEntry, ModList, ModSource};
@@ -92,9 +92,21 @@ pub fn commit(
     remove_any(&partial).map_err(|e| format!("{}: {e}", partial.display()))?;
     fs::create_dir(&partial).map_err(|e| format!("{}: {e}", partial.display()))?;
 
+    let previous = replace.and_then(|old| list.get(old)).or_else(|| list.get(&id));
+    let plan = match plan {
+        // An old multi-option install does not record which option was used.
+        // Keep its original placement on reinstall.
+        Plan::Fluffy(parts)
+            if previous.is_some_and(|mod_entry| mod_entry.fluffy.is_none())
+                && parts.iter().filter(|part| !part.part.dummy).take(2).count() != 1 =>
+        {
+            Plan::Auto
+        }
+        plan => plan,
+    };
     let seeds = spelling_seeds(ctx, list, &[replace.unwrap_or(""), &id]);
     let scanned = match plan {
-        Plan::Fluffy(parts) => build_fluffy(ctx, parts, &mut entry, &partial, seeds, cancel),
+        Plan::Fluffy(parts) => build_fluffy(ctx, staged, parts, &mut entry, &partial, seeds, cancel),
         plan => build(ctx, staged, plan, &entry, &partial, seeds, cancel).and_then(|()| {
             entry.fluffy = None;
             let exe_dirs = ctx.game_dir.map(scan::exe_dirs).unwrap_or_default();
@@ -152,6 +164,7 @@ fn spelling_seeds(ctx: &InstallCtx, list: &ModList, except: &[&str]) -> Vec<Path
 
 fn build_fluffy(
     ctx: &InstallCtx,
+    staged: &Staged,
     sources: Vec<SourcePart>,
     entry: &mut ModEntry,
     into: &Path,
@@ -161,7 +174,7 @@ fn build_fluffy(
     let exe_dirs = ctx.game_dir.map(scan::exe_dirs).unwrap_or_default();
     let mut parts = Vec::new();
     let mut total = scan::Scan::default();
-    for (index, SourcePart { root, mut part, payload, preview }) in sources.into_iter().enumerate() {
+    for (index, SourcePart { mut part, payload, preview }) in sources.into_iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return Err(CANCELLED.to_string());
         }
@@ -175,10 +188,15 @@ fn build_fluffy(
         if !part.dummy {
             let files = dir.join("files");
             fs::create_dir(&files).map_err(|e| format!("{}: {e}", files.display()))?;
-            let mut placer = Placer::new(&files, seeds.clone(), Transfer::Copy, cancel);
-            for name in payload {
-                let Some((source, is_dir)) = resolve(&root, &name)? else { continue };
-                placer.place(&source, is_dir, &components(&name)?)?;
+            match payload {
+                Payload::Automatic => build(ctx, staged, Plan::Auto, entry, &files, seeds.clone(), cancel)?,
+                Payload::Relative { root, entries } => {
+                    let mut placer = Placer::new(&files, seeds.clone(), Transfer::Copy, cancel);
+                    for name in entries {
+                        let Some((source, is_dir)) = resolve(&root, &name)? else { continue };
+                        placer.place(&source, is_dir, &components(&name)?)?;
+                    }
+                }
             }
             let found = scan(&files, None, &exe_dirs);
             if found.files == 0 {
@@ -192,7 +210,7 @@ fn build_fluffy(
         parts.push(part);
     }
     if let [part] = parts.as_slice() {
-        if matches!(entry.source, ModSource::File) && entry.fluffy.is_none() {
+        if matches!(entry.source, ModSource::File) && entry.id.is_empty() && entry.fluffy.is_none() {
             entry.name.clone_from(&part.name);
         }
         entry.author = entry.author.take().or_else(|| part.author.clone());
@@ -446,6 +464,67 @@ mod tests {
         assert_eq!(fs::read_to_string(e.game.join("natives/STM/model.tex")).unwrap(), "red");
         layer_files.restore().unwrap();
         assert_eq!(fs::read_to_string(e.game.join("natives/STM/model.tex")).unwrap(), "original");
+    }
+
+    #[test]
+    fn an_archive_with_only_a_preview_keeps_automatic_file_placement() {
+        let mut e = env("1446780");
+        e.profile.mod_root = "CustomMods".into();
+        put(e.src.join("Loose Pack 1.0/custom.bin"), "ordinary loose file");
+        image::RgbImage::new(2, 2).save(e.src.join("screenshot.png")).unwrap();
+
+        let mut list = ModList::new("g", "Rise");
+        let legacy = commit(&e.ctx(), &mut list, &e.folder(), Plan::Auto, entry("Automatic"), None, &NO).unwrap();
+        let parts = fluffy::discover(&e.src, "With preview").unwrap();
+        let imported = commit(&e.ctx(), &mut list, &e.folder(), Plan::Fluffy(parts), entry("With preview"), None, &NO).unwrap();
+        let layer = fluffy::layers(list.get(&imported).unwrap()).next().unwrap();
+        let (_, part) = layer.part.expect("the package preview is available in Mods");
+        assert!(part.preview(&e.dirs, &imported, 0).unwrap().is_file());
+        let file = Path::new("CustomMods/Loose Pack 1.0/custom.bin");
+        assert_eq!(fs::read(e.dirs.mod_dir(&legacy).join(file)).unwrap(), b"ordinary loose file");
+        assert_eq!(fs::read(layer.path(&e.dirs).join(file)).unwrap(), b"ordinary loose file");
+    }
+
+    #[test]
+    fn legacy_reinstall_keeps_enabled_downloads_and_saved_choices() {
+        let e = env("1446780");
+        put(e.src.join("modinfo.ini"), "Name=Variant A\nNameAsBundle=Variants");
+        put(e.src.join("natives/STM/model.tex"), "variant");
+        let mut list = ModList::new("g", "Rise");
+        let id = commit(&e.ctx(), &mut list, &e.folder(), Plan::Auto, entry("Old variant"), None, &NO).unwrap();
+        list.fluffy_presets.push(fluffy::Preset::capture("Enabled".into(), &list));
+        list.get_mut(&id).unwrap().enabled = false;
+        list.fluffy_presets.push(fluffy::Preset::capture("Disabled".into(), &list));
+        list.get_mut(&id).unwrap().enabled = true;
+
+        let parts = fluffy::discover(&e.src, "Variant A").unwrap();
+        let existing = list.get(&id).unwrap().clone();
+        let id = commit(&e.ctx(), &mut list, &e.folder(), Plan::Fluffy(parts), existing, Some(&id), &NO).unwrap();
+        assert_eq!(list.get(&id).unwrap().name, "Old variant");
+        let enabled = |list: &ModList| list.enabled().any(|entry| entry.id == id);
+        assert!(enabled(&list), "the enabled mod must stay in the overlay after reinstall");
+        let saved = store::load(&e.dirs);
+        saved.fluffy_presets[1].apply(&mut list);
+        assert!(!enabled(&list));
+        saved.fluffy_presets[0].apply(&mut list);
+        assert!(enabled(&list), "a loadout made before the conversion still enables the mod");
+    }
+
+    #[test]
+    fn legacy_multi_part_reinstall_keeps_its_existing_layout() {
+        let e = env("1446780");
+        for part in ["Blue", "Red"] {
+            put(e.src.join(part).join("modinfo.ini"), &format!("Name={part}\nNameAsBundle=Colors"));
+            put(e.src.join(part).join("natives/STM/model.tex"), part);
+        }
+        let mut list = ModList::new("g", "Rise");
+        let id = commit(&e.ctx(), &mut list, &e.folder(), Plan::Auto, entry("Old archive"), None, &NO).unwrap();
+        let original = e.files(&id);
+        let parts = fluffy::discover(&e.src, "Colors").unwrap();
+        assert_eq!(parts.len(), 2);
+        let id = commit(&e.ctx(), &mut list, &e.folder(), Plan::Fluffy(parts), entry("Old archive"), Some(&id), &NO).unwrap();
+        assert_eq!(e.files(&id), original);
+        assert!(list.get(&id).is_some_and(|entry| entry.enabled && entry.fluffy.is_none()));
     }
 
     #[test]

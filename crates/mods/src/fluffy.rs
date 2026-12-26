@@ -76,10 +76,19 @@ impl Part {
 
 #[derive(Debug)]
 pub struct SourcePart {
-    pub(crate) root: PathBuf,
     pub(crate) part: Part,
-    pub(crate) payload: Vec<String>,
     pub(crate) preview: Option<PathBuf>,
+    pub(crate) payload: Payload,
+}
+
+#[derive(Debug)]
+pub(crate) enum Payload {
+    /// A screenshot without modinfo.ini does not specify where files go.
+    Automatic,
+    Relative {
+        root: PathBuf,
+        entries: Vec<String>,
+    },
 }
 
 pub(crate) fn part_dir(mod_dir: &Path, index: usize) -> PathBuf {
@@ -215,7 +224,8 @@ pub fn discover(archive: &Path, fallback_name: &str) -> std::io::Result<Vec<Sour
             continue;
         }
         part.enabled = roots.len() == 1 && part.addon_for.is_none() && part.bundle.is_none() && !part.dummy;
-        parts.push(SourcePart { root: root.clone(), part, payload, preview });
+        let payload = if file.is_empty() { Payload::Automatic } else { Payload::Relative { root: root.clone(), entries: payload } };
+        parts.push(SourcePart { part, preview, payload });
     }
     if !roots.is_empty() && parts.is_empty() {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "The Fluffy package has no installable files"));

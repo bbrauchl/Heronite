@@ -95,9 +95,24 @@ impl ModList {
                 part.priority = previous.priority;
             }
         }
-        if old.id != entry.id {
+        let legacy_part = if old.fluffy.is_none() {
+            let mut selectable = entry.fluffy.iter_mut().flatten().filter(|part| !part.dummy);
+            match (selectable.next(), selectable.next()) {
+                (Some(part), None) => {
+                    part.enabled = old.enabled;
+                    Some(part.key.clone())
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if old.id != entry.id || legacy_part.is_some() {
             for preset in &mut self.fluffy_presets {
-                if let Some(selection) = preset.mods.remove(&old.id) {
+                if let Some(mut selection) = preset.mods.remove(&old.id) {
+                    if let Some(key) = legacy_part.as_ref().filter(|_| selection.enabled) {
+                        selection.parts = vec![key.clone()];
+                    }
                     preset.mods.insert(entry.id.clone(), selection);
                 }
             }
