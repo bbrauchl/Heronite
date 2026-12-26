@@ -2,7 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use heronite_i18n::tr;
 
-use super::{format, ModsDialog, View};
+use super::{format, ModsPanel, View};
 use crate::icons::Icon;
 use crate::services::mods::{HandlerState, JobStage};
 use crate::services::widgets::{busy_bar, progress_bar};
@@ -53,7 +53,7 @@ fn words(title: Option<&'static str>, text: impl Into<SharedString>) -> Div {
         .child(div().text_size(px(13.)).line_height(px(18.)).text_color(theme::text_muted()).child(text.into()))
 }
 
-impl ModsDialog {
+impl ModsPanel {
     /// The notices of the Installed tab, most urgent first.
     pub(super) fn notices(&mut self, v: &View, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
@@ -163,7 +163,7 @@ impl ModsDialog {
             };
             let action = if job.stage == JobStage::NeedsChoices {
                 button_sm(format!("mods-job-choose-{id}"), ButtonKind::Glass, tr!("Choose options")).on_click(cx.listener(|_, _, _, cx| {
-                    cx.emit(super::ModsDialogEvent::OpenInstaller);
+                    cx.emit(super::ModsPanelEvent::OpenInstaller);
                 }))
             } else if active {
                 button_sm(format!("mods-job-cancel-{id}"), ButtonKind::Ghost, tr!("Cancel")).on_click(cx.listener(move |this, _, _, cx| {

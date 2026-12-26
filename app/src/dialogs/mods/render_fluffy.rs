@@ -6,7 +6,7 @@ use heronite_i18n::tr;
 use heronite_images::ImageRef;
 use heronite_mods::fluffy::{self, Group, OptionRow};
 
-use super::{ModsDialog, View};
+use super::{ModsPanel, View};
 use crate::dialogs::art_images::whole_picture;
 use crate::icons::Icon;
 use crate::theme;
@@ -20,7 +20,7 @@ fn active_options(v: &View) -> HashSet<(&str, usize)> {
         .collect()
 }
 
-impl ModsDialog {
+impl ModsPanel {
     pub(super) fn fluffy_group_options(&mut self, v: &View, group: &Group<'_>, paused: bool, cx: &mut Context<Self>) -> Div {
         self.fluffy_submenu(&group.rows, &active_options(v), paused, cx).mx(px(6.)).mb(px(8.))
     }

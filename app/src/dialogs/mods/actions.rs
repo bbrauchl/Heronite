@@ -5,10 +5,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use heronite_i18n::tr;
 
-use super::{Confirm, ModsDialog, ModsDialogEvent, Rename, RowMenu, View};
+use super::{Confirm, ModsPanel, ModsPanelEvent, Rename, RowMenu, View};
 use crate::ui::fields;
 
-impl ModsDialog {
+impl ModsPanel {
     /// Archives or folders dropped on the drawer, or picked.
     pub(super) fn install_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let key = self.key.clone();
@@ -132,7 +132,7 @@ impl ModsDialog {
     }
 
     pub(super) fn open_settings(&mut self, cx: &mut Context<Self>) {
-        cx.emit(ModsDialogEvent::OpenSettings);
+        cx.emit(ModsPanelEvent::OpenSettings);
     }
 
     pub(super) fn check_updates(&mut self, cx: &mut Context<Self>) {

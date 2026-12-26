@@ -3,7 +3,7 @@ use gpui_kit::*;
 use heronite_i18n::tr;
 use heronite_mods::fluffy::{self, InstalledGroup};
 
-use super::{Confirm, ModsDialog, View};
+use super::{Confirm, ModsPanel, View};
 use crate::icons::Icon;
 use crate::theme;
 use crate::ui::dropdown::{menu_item, menu_panel, menu_separator};
@@ -24,7 +24,7 @@ fn remove_item() -> Stateful<Div> {
         .child(div().flex_1().child(tr!("Remove")))
 }
 
-impl ModsDialog {
+impl ModsPanel {
     pub(super) fn render_row_menu(&mut self, v: &View, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
         let Some((index, m)) = v.g.list.mods.iter().enumerate().find(|(_, m)| m.id == menu.id) else {

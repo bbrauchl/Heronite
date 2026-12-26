@@ -8,7 +8,7 @@ use heronite_mods::conflicts::ModConflicts;
 use heronite_mods::fluffy::{self, InstalledGroup};
 use heronite_mods::{ModEntry, ModSource};
 
-use super::{format, name_of, Confirm, ModsDialog, View};
+use super::{format, name_of, Confirm, ModsPanel, View};
 use crate::dialogs::art_images::picture;
 use crate::icons::Icon;
 use crate::pages::{status_pill, tag_pill};
@@ -93,7 +93,7 @@ pub(super) fn needed_by(g: &GameMods) -> HashMap<String, Vec<String>> {
     out
 }
 
-impl ModsDialog {
+impl ModsPanel {
     fn row_frame(&self, id: &str, entries: Vec<(usize, String)>, cx: &mut Context<Self>) -> Stateful<Div> {
         let anchors = entries.clone();
         div()
