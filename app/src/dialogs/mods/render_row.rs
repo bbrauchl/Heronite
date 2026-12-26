@@ -75,6 +75,42 @@ fn drag_handle(id: &str, drag: DragMod) -> Stateful<Div> {
         .child(icon(Icon::DragIndicator, px(18.), theme::text_dim()))
 }
 
+fn metadata_badge(id: String, label: &'static str, hint: &'static str) -> Stateful<Div> {
+    div().id(id).flex_none().tooltip(crate::ui::tooltip(hint)).child(tag_pill(label))
+}
+
+fn row_title(name: impl Into<SharedString>, version: Option<&str>) -> Div {
+    div()
+        .flex()
+        .items_baseline()
+        .gap(px(8.))
+        .child(div().min_w_0().truncate().text_size(px(14.)).font_weight(theme::W_500).child(name.into()))
+        .children(version.map(|version| div().flex_none().text_size(px(12.)).text_color(theme::text_dim()).child(version.to_string())))
+}
+
+fn row_meta() -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(7.))
+        .gap_y(px(3.))
+        .overflow_hidden()
+        .text_size(px(12.5))
+        .text_color(theme::text_muted())
+}
+
+fn row_details(thumb: Div, title: impl IntoElement, meta: Div) -> Div {
+    div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap(px(12.))
+        .child(thumb)
+        .child(div().flex().flex_col().flex_1().min_w_0().gap(px(3.)).child(title).child(meta))
+}
+
 /// For each mod, the names of the mods that list it as a dependency
 /// (Thunderstore: `Namespace-Name`).
 pub(super) fn needed_by(g: &GameMods) -> HashMap<String, Vec<String>> {
@@ -124,7 +160,17 @@ impl ModsPanel {
     ) -> impl IntoElement {
         let id = group.id();
         let title = group.name();
-        let entries = group.members().into_iter().map(|(index, entry)| (index, entry.id.clone())).collect::<Vec<_>>();
+        let members = group.members();
+        let downloads = members.len();
+        let has_fluffy = members.iter().any(|(_, entry)| entry.fluffy.is_some());
+        let source = format::source_label(&members[0].1.source);
+        let mixed_sources = members.iter().any(|(_, entry)| format::source_label(&entry.source) != source);
+        let author = members[0]
+            .1
+            .author
+            .as_deref()
+            .filter(|author| !author.is_empty() && members.iter().all(|(_, entry)| entry.author.as_deref() == Some(*author)));
+        let entries = members.into_iter().map(|(index, entry)| (index, entry.id.clone())).collect::<Vec<_>>();
         let (first, files, kind, options) = match &group {
             InstalledGroup::Downloads(files) => (files[0].1, files, ModRowKind::Download, None),
             InstalledGroup::Fluffy { options, downloads } => (options.rows[0].entry, downloads, ModRowKind::ManagedDownload, Some(options)),
@@ -164,32 +210,34 @@ impl ModsPanel {
         };
         let configuring = self.configuring.as_deref() == Some(id.as_str());
         let thumb = self.thumb(first, cx);
+        let mut meta = row_meta().child(metadata_badge(
+            format!("mods-source-{id}"),
+            if mixed_sources { tr!("Mixed sources") } else { source },
+            if mixed_sources { tr!("This group contains downloads from multiple sources.") } else { tr!("Download source") },
+        ));
+        if has_fluffy {
+            meta = meta.child(metadata_badge(
+                format!("mods-fluffy-{id}"),
+                tr!("Fluffy"),
+                tr!("Contains downloads Heronite manages as Fluffy packages."),
+            ));
+        }
+        if downloads > 1 {
+            meta = meta.child(div().flex_none().child(trn!(downloads, "{n} download", "{n} downloads")));
+        }
+        if let Some(author) = author {
+            meta = meta.child(div().min_w_0().max_w(px(150.)).truncate().child(author.to_string()));
+        }
         row = row.child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(12.))
+                .gap(px(10.))
                 .px(px(6.))
                 .py(px(8.))
                 .child(drag_handle(&id, drag))
                 .child(switch)
-                .child(thumb)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(3.))
-                        .child(div().truncate().text_size(px(14.)).font_weight(theme::W_500).child(title.to_string()))
-                        .when(options.is_none(), |header| {
-                            header.child(div().text_size(px(12.5)).text_color(theme::text_muted()).child(trn!(
-                                files.len(),
-                                "{n} download",
-                                "{n} downloads"
-                            )))
-                        }),
-                )
+                .child(row_details(thumb, row_title(title.to_string(), None), meta))
                 .child(self.configure_button(id.clone(), configuring, cx))
                 .child(self.more_button(&id, cx)),
         );
@@ -324,21 +372,22 @@ impl ModsPanel {
                 }))
                 .child(fields::input_box(&r.input, false))
                 .into_any_element(),
-            _ => div()
-                .flex()
-                .items_baseline()
-                .gap(px(8.))
-                .child(div().min_w_0().truncate().text_size(px(14.)).font_weight(theme::W_500).child(name.clone()))
-                .children(m.version.clone().map(|ver| div().flex_none().text_size(px(12.)).text_color(theme::text_dim()).child(ver)))
-                .into_any_element(),
+            _ => row_title(name.clone(), m.version.as_deref()).into_any_element(),
         };
 
-        let mut meta = div().flex().items_center().gap(px(7.)).overflow_hidden().text_size(px(12.5)).text_color(theme::text_muted());
+        let mut meta = row_meta();
+        if !download {
+            meta = meta.child(metadata_badge(format!("mods-source-{id}"), format::source_label(&m.source), tr!("Download source")));
+        }
+        if m.fluffy.is_some() && kind != ModRowKind::ManagedDownload {
+            meta = meta.child(metadata_badge(
+                format!("mods-fluffy-{id}"),
+                tr!("Fluffy"),
+                tr!("Heronite manages this download as a Fluffy package."),
+            ));
+        }
         if let Some(author) = m.author.clone().filter(|a| !download && !a.is_empty()) {
             meta = meta.child(div().min_w_0().max_w(px(150.)).truncate().child(author));
-        }
-        if !download {
-            meta = meta.child(tag_pill(format::source_label(&m.source)));
         }
         if numbered {
             meta = meta.child(div().flex_none().child(tr!("Position {n}", n = index + 1)));
@@ -429,17 +478,7 @@ impl ModsPanel {
                 .py(px(8.))
                 .child(handle)
                 .children(sw)
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .items_center()
-                        .gap(px(12.))
-                        .when(!m.enabled, |d| d.opacity(0.55))
-                        .child(thumb)
-                        .child(div().flex().flex_col().flex_1().min_w_0().gap(px(3.)).child(title).child(meta)),
-                )
+                .child(row_details(thumb, title, meta).when(!m.enabled, |d| d.opacity(0.55)))
                 .children(update)
                 .children(configure)
                 .child(more),
