@@ -21,12 +21,12 @@ const OPTION_HEIGHT: f32 = 34.;
 const OPTION_GAP: f32 = 3.;
 const OPTIONS_MAX_HEIGHT: f32 = 320.;
 const OPTIONS_MAX_WIDTH: f32 = 360.;
-const BROWSER_INSET: f32 = 70.;
+const BROWSER_INSET: f32 = 2. * crate::ui::dialog::PAD + 12.;
 const INLINE_PREVIEW_MIN_WIDTH: f32 = 466.;
 const PREVIEW_GAP: f32 = 10.;
 
 fn active_options(v: &View) -> HashSet<(&str, usize)> {
-    fluffy::enabled_layers(&v.g.list)
+    heronite_mods::layers::enabled_layers(&v.g.list)
         .into_iter()
         .filter_map(|layer| layer.part.map(|(index, _)| (layer.entry.id.as_str(), index)))
         .collect()
@@ -75,8 +75,7 @@ pub(super) fn paused_group_message() -> &'static str {
 }
 
 impl ModsPanel {
-    pub(super) fn layer_files_button(&self, id: &str, layer: fluffy::Layer<'_>, dirs: &GameDirs, cx: &mut Context<Self>) -> Stateful<Div> {
-        let path = layer.path(dirs);
+    pub(super) fn layer_files_button(&self, id: &str, path: PathBuf, cx: &mut Context<Self>) -> Stateful<Div> {
         option_button(format!("{id}-files"), Icon::FolderOpen, tr!("Open files")).on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
             this.open_dir(path.clone(), cx);
@@ -128,11 +127,8 @@ impl ModsPanel {
             .and_then(|(id, key)| rows.iter().position(|option| option.row.entry.id == *id && option.row.part.key == *key))
             .or(first_screenshot);
         let preview_option = first_screenshot.and(focus).and_then(|i| rows.get(i));
-        // The drawer and installed-mod card add padding around this browser.
-        let width = (self.content_width - BROWSER_INSET).max(120.);
-        // Reserve the sidebar at the breakpoint so it cannot squeeze the preview
-        // back above the options when the drawer switches to two columns.
-        let side_by_side = preview_option.is_some() && self.column_content_width - BROWSER_INSET >= INLINE_PREVIEW_MIN_WIDTH;
+        let width = (self.config_width - BROWSER_INSET).max(120.);
+        let side_by_side = preview_option.is_some() && width >= INLINE_PREVIEW_MIN_WIDTH;
         let split_width = width - PREVIEW_GAP;
         let options_width = (split_width * 0.57).min(OPTIONS_MAX_WIDTH);
         let preview_width = if side_by_side { split_width - options_width } else { width };
@@ -152,7 +148,7 @@ impl ModsPanel {
             .track_scroll(&scroll)
             .gap(px(OPTION_GAP))
             .when(overflowing, |d| d.pr(px(10.)))
-            // Let the drawer scroll once the option list reaches an edge.
+            // Let the dialog scroll once the option list reaches an edge.
             .on_scroll_wheel(move |event, window, cx| {
                 let old = wheel_scroll.offset();
                 let delta = event.delta.pixel_delta(window.line_height()).y;
@@ -278,10 +274,14 @@ impl ModsPanel {
         let OptionRow { entry, index, part, depth, .. } = option.row;
         let id = entry.id.clone();
         let row_id = format!("fluffy-{id}-{index}");
-        let selected = entry.enabled && part.enabled;
-        let can_toggle = !part.dummy && !paused;
+        let selected = part.enabled;
+        let locked = paused || !entry.enabled;
+        let can_toggle = !part.dummy && !locked;
+        let lock_tip = (!entry.enabled && !part.dummy).then(|| {
+            tr!("To configure {option}, you must enable {package}.", option = part.name.clone(), package = entry.download_name().to_owned())
+        });
         let focus_key = (id.clone(), part.key.clone());
-        let waiting = selected && !paused && !effective && !part.requirements.is_empty();
+        let waiting = selected && !locked && !effective && !part.requirements.is_empty();
         let download = entry.file_title.as_deref().filter(|title| !title.is_empty()).unwrap_or_else(|| entry.download_name());
         let mut details = vec![tr!("Download: {name}", name = download.to_owned())];
         if let Some(version) = entry.version.as_deref().filter(|version| !version.is_empty()) {
@@ -324,9 +324,10 @@ impl ModsPanel {
                 .text_size(px(13.))
                 .font_weight(if part.dummy { theme::W_BOLD } else { theme::W_500 })
                 .child(part.name.clone())
-                .tooltip(tooltip_titled(part.name.clone(), details.join("\n"))),
+                .when(!locked, |name| name.tooltip(tooltip_titled(part.name.clone(), details.join("\n")))),
         );
-        let files = (!part.dummy).then(|| self.layer_files_button(&row_id, fluffy::Layer { entry, part: Some((index, part)) }, dirs, cx));
+        let files = (!part.dummy)
+            .then(|| self.layer_files_button(&row_id, heronite_mods::layers::Layer { entry, part: Some((index, part)) }.path(dirs), cx));
         let homepage = part.homepage.clone().map(|url| {
             option_button(format!("{row_id}-homepage"), Icon::OpenInNew, tr!("Mod homepage")).on_click(cx.listener(
                 move |this, _, _, cx| {
@@ -359,7 +360,7 @@ impl ModsPanel {
             } else {
                 tr!("Enable option")
             };
-            toggle(switch_id, selected, paused).tooltip(tooltip(tip))
+            toggle(switch_id, selected, locked).tooltip(tooltip(lock_tip.clone().unwrap_or_else(|| tip.to_string())))
         });
         let hover_key = focus_key.clone();
         let scope = scope.to_owned();
@@ -374,15 +375,16 @@ impl ModsPanel {
             .px(px(6.))
             .rounded(px(7.))
             .cursor_pointer()
-            .when(paused && !part.dummy, |row| row.cursor_not_allowed())
-            .bg(if focused && !paused {
+            .when(locked && !part.dummy, |row| row.cursor_not_allowed().opacity(0.55))
+            .when_some(lock_tip, |row, tip| row.tooltip(tooltip(tip)))
+            .bg(if focused && !locked {
                 theme::accent_tint()
             } else if part.dummy {
                 theme::white_a(0.08)
             } else {
                 theme::white_a(0.045)
             })
-            .when(paused, |row| row.text_color(theme::text_muted()))
+            .when(locked, |row| row.text_color(theme::text_muted()))
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 if *over && this.fluffy_screenshot.is_none() && this.fluffy_focus.as_ref() != Some(&hover_key) {
                     this.fluffy_focus = Some(hover_key.clone());

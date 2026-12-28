@@ -1,6 +1,7 @@
 use std::time::Duration;
 
-use gpui_kit::component::input::{Input, InputState};
+use crate::ui::input_widget::Input;
+use gpui_kit::base::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use heronite_data::{FacetKind, InstallFilter};
@@ -73,7 +74,7 @@ impl CollectionView {
             s.set_placeholder(tr!("Search games"), window, cx);
             s
         });
-        cx.subscribe_in(&state, window, |this, state, _ev: &gpui_kit::component::input::InputEvent, _window, cx| {
+        cx.subscribe_in(&state, window, |this, state, _ev: &gpui_kit::base::input::InputEvent, _window, cx| {
             let value = state.read(cx).value().to_string();
             if value != this.search {
                 this.search = value;
@@ -324,7 +325,6 @@ impl CollectionView {
     }
 
     pub(super) fn render_header(&mut self, list_w: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        crate::ui::hui::pictures::sync_library(self.lib.as_ref(), &self.art, cx);
         // `[interface] hide` and `[[contributes.hide]]` take these away.
         let (quick_on, pills) = (!hidden(UiPart::QuickToolbar), !hidden(UiPart::StatusPills));
         let view = (!hidden(UiPart::FilterButton)).then(|| {
@@ -588,14 +588,7 @@ impl CollectionView {
             .bg(if focused || has_text { theme::search_fill_hover() } else { theme::search_fill() })
             .hover(|s| s.bg(theme::search_fill_hover()))
             .child(icon(Icon::FaSearch, px(12.), theme::ink_a(if focused || has_text { 0.75 } else { 0.42 })))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(14.))
-                    .text_color(theme::ink_a(0.92))
-                    .child(Input::new(&self.search_input).appearance(false)),
-            )
+            .child(div().flex_1().min_w_0().text_size(px(14.)).text_color(theme::ink_a(0.92)).child(Input::new(&self.search_input)))
             // `/` or Ctrl F from the list (`keys.rs`).
             .when(!focused && !has_text, |d| d.child(crate::ui::controls::kbd("/")))
             .when(has_text, |d| {

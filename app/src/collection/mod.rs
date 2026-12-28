@@ -126,7 +126,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui_kit::component::input::InputState;
+use gpui_kit::base::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use heronite_data::hltb::WikiCache;
@@ -599,6 +599,8 @@ impl CollectionView {
         this.start_idle_jobs(cx);
         this.watch_launcher_imports(cx);
         this.watch_clients(cx);
+        let libraries = crate::services::store_libraries::get(cx);
+        cx.subscribe(&libraries, |this, _, _: &crate::services::store_libraries::GamesRemoved, cx| this.reload(cx)).detach();
         this.watch_recomps(cx);
         this.watch_library_sync(cx);
         this.init_metadata(window, cx);
@@ -896,6 +898,7 @@ impl CollectionView {
         self.sync_auto_view(vw, cx);
         self.sync_desktop_view(cx);
         // A custom shell or another page can show widgets without the stock header.
+        crate::ui::hui::pictures::sync_library(self.lib.as_ref(), &self.art, cx);
         crate::ui::hui::slots::seed_prefs(&self.ui.ext_slots);
         let shared = crate::ui::hui::slots::prefs();
         if self.ui.ext_slots != shared {

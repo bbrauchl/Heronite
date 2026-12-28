@@ -1,6 +1,7 @@
 mod actions;
 mod browse;
 mod debug;
+mod filters;
 mod fixture;
 mod format;
 mod game_tab;
@@ -16,6 +17,7 @@ mod render_notes;
 mod render_order;
 mod render_plugins;
 mod render_row;
+mod render_selection;
 mod render_support;
 mod reorder;
 
@@ -24,7 +26,7 @@ pub use render_support::experimental_pill;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use gpui_kit::component::input::InputState;
+use gpui_kit::base::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use heronite_data::CollectionGame;
@@ -38,6 +40,10 @@ use crate::services::mods::{self, GameMods, HandlerState, Job, ModsService};
 use crate::theme;
 use crate::ui::controls::{icon_tabs, toggle};
 use crate::ui::dialog::drawer_bar;
+
+// The dialog caps its height at 95% of the window. Keep the body steady
+// while option lists, groups and conflict details expand inside the scrollbar.
+const MOD_DIALOG_HEIGHT: f32 = 620.;
 
 pub fn supported_for(game: &CollectionGame) -> bool {
     mods::available() && game.launch_kind.as_deref() != Some("emulator") && !crate::console::active()
@@ -115,6 +121,7 @@ impl View {
 pub(super) enum Confirm {
     Remove(String),
     RemoveGroup(String),
+    DeletePackages(std::collections::BTreeSet<String>),
     ClearOverwrite,
     ForgetGame,
 }
@@ -130,10 +137,17 @@ pub(super) struct RowMenu {
     pub at: Point<Pixels>,
 }
 
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum ConflictRow {
     Mod(String),
+    Package { group: String, id: String },
     Layer(heronite_mods::order::LayerId),
+}
+
+#[derive(Default)]
+struct ConflictDetails {
+    expanded: Option<ConflictRow>,
+    peers: HashSet<render_conflicts::PeerKey>,
 }
 
 pub struct ModsPanel {
@@ -146,18 +160,21 @@ pub struct ModsPanel {
     menu: Option<RowMenu>,
     rename: Option<Rename>,
     confirm: Option<Confirm>,
-    expanded: HashSet<ConflictRow>,
+    mod_conflicts: ConflictDetails,
+    layer_conflicts: ConflictDetails,
+    _order_keys: Subscription,
     configuring: Option<String>,
     fluffy_submenus: HashSet<(String, usize)>,
     fluffy_focus: Option<(String, String)>,
     fluffy_screenshot: Option<render_fluffy::Screenshot>,
     advanced_order: bool,
-    content_width: f32,
-    column_content_width: f32,
+    config_width: f32,
     checking: HashSet<String>,
     debug_tip: Option<render_support::Tip>,
     naming_overwrite: Option<Entity<InputState>>,
     loadout_name: Entity<InputState>,
+    installed_filter: filters::ListFilter,
+    order_filter: filters::ListFilter,
     browse: browse::Browse,
     links: game_tab::LinksForm,
     placement: Option<placement::Placement>,
@@ -207,18 +224,21 @@ impl ModsPanel {
             menu: None,
             rename: None,
             confirm: None,
-            expanded: HashSet::new(),
+            mod_conflicts: ConflictDetails::default(),
+            layer_conflicts: ConflictDetails::default(),
+            _order_keys: Self::order_shortcuts(window, cx),
             configuring: None,
             fluffy_submenus: HashSet::new(),
             fluffy_focus: None,
             fluffy_screenshot: None,
             advanced_order: false,
-            content_width: 0.,
-            column_content_width: 0.,
+            config_width: 0.,
             checking: HashSet::new(),
             debug_tip: None,
             naming_overwrite: None,
             loadout_name,
+            installed_filter: filters::ListFilter::new(filters::Filter::All, window, cx),
+            order_filter: filters::ListFilter::new(filters::Filter::Enabled, window, cx),
             browse,
             links,
             placement: None,
@@ -247,13 +267,29 @@ impl ModsPanel {
             cx.notify();
             return true;
         }
-        let used = self.placement.take().is_some()
-            || self.fluffy_screenshot.take().is_some()
-            || std::mem::take(&mut self.advanced_order)
-            || self.menu.take().is_some()
-            || self.rename.take().is_some()
-            || self.confirm.take().is_some()
-            || self.naming_overwrite.take().is_some();
+        if matches!(self.confirm, Some(Confirm::DeletePackages(_))) {
+            self.confirm = None;
+            cx.notify();
+            return true;
+        }
+        let used = if self.placement.take().is_some() || self.fluffy_screenshot.take().is_some() || self.menu.take().is_some() {
+            true
+        } else if self.advanced_order {
+            if self.layer_conflicts.expanded.is_some() {
+                self.close_conflicts();
+            } else {
+                self.close_order();
+            }
+            true
+        } else if self.mod_conflicts.expanded.is_some() {
+            self.close_conflicts();
+            true
+        } else {
+            self.rename.take().is_some()
+                || self.confirm.take().is_some()
+                || self.naming_overwrite.take().is_some()
+                || self.configuring.take().is_some()
+        };
         if used {
             cx.notify();
         }
@@ -294,13 +330,14 @@ impl ModsPanel {
     }
 
     pub(in crate::dialogs) fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
-        self.reorder.cancel();
+        self.close_order();
+        self.close_conflicts();
+        self.configuring = None;
         self.tab = tab;
         self.menu = None;
         self.confirm = None;
         self.placement = None;
         self.fluffy_screenshot = None;
-        self.advanced_order = false;
         if tab == Tab::Browse {
             self.browse_shown(cx);
         }
@@ -341,16 +378,8 @@ impl ModsPanel {
             .child(switch)
     }
 
-    pub(in crate::dialogs) fn render_parts(
-        &mut self,
-        content_width: f32,
-        column_content_width: f32,
-        drawer_scroll: ScrollHandle,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Parts {
-        self.content_width = content_width;
-        self.column_content_width = column_content_width;
+    pub(in crate::dialogs) fn render_parts(&mut self, drawer_scroll: ScrollHandle, window: &mut Window, cx: &mut Context<Self>) -> Parts {
+        self.config_width = (f32::from(crate::ui::content_size(window).width) * 0.96).min(920.);
         self.images.update(cx, |im, _| im.frame(window));
         let view = self.snapshot(cx);
         let tab_items: Vec<(Tab, &'static str, Icon)> =
@@ -397,20 +426,22 @@ impl ModsPanel {
             let header = div().flex().flex_col().child(div().px(px(20.)).pt(px(10.)).child(status)).child(drawer_bar(tab_bar));
             (Some(header.into_any_element()), body.into_any_element(), footer)
         };
-        let overlay = self
-            .placement_dialog(window, cx)
-            .or_else(|| self.fluffy_screenshot_dialog(window, cx))
-            .or_else(|| view.as_ref().and_then(|v| self.advanced_order_dialog(v, window, cx)))
-            .or_else(|| view.as_ref().and_then(|v| self.render_row_menu(v, cx)));
+        // Keep parent dialogs mounted so their scrollers and open rows survive
+        // a child dialog. Each deferred backdrop intercepts input at its priority.
+        let mut stack = Vec::new();
+        if let Some(v) = &view {
+            stack.extend(self.configure_dialog(v, window, cx));
+            stack.extend(self.render_row_menu(v, cx));
+            stack.extend(self.advanced_order_dialog(v, window, cx));
+            stack.extend(self.delete_dialog(v, cx));
+        }
+        stack.extend(self.placement_dialog(window, cx));
+        stack.extend(self.fluffy_screenshot_dialog(window, cx));
+        let overlay = (!stack.is_empty()).then(|| div().absolute().inset_0().children(stack).into_any_element());
         Parts { header, body, footer, overlay }
     }
 
     fn render_loading(&self) -> Div {
         div().py(px(40.)).flex().justify_center().text_size(px(14.)).text_color(theme::text_dim()).child(tr!("Loading…"))
     }
-}
-
-/// "Needed by" and the other lines name mods by id: this finds the name.
-pub(super) fn name_of<'a>(g: &'a GameMods, id: &'a str) -> &'a str {
-    g.list.get(id).map_or(id, |m| m.name.as_str())
 }

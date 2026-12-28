@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Builds Heronite's Windows release files in dist\:
-    Heronite-Portable-x86_64.zip  one Heronite\ folder: heronite.exe (the cargo build's heronite-rs.exe),
+    Heronite-Portable-<arch>.zip  one Heronite\ folder: heronite.exe (the cargo build's heronite-rs.exe),
                                   helpers\heronite-epic-login.exe (the
                                   stores' login window) and
                                   helpers\heronite-ext-host.exe (the
@@ -9,7 +9,7 @@
                                   program the user starts,
                                   portable.txt (keeps the data in that folder)
                                   and LICENSE
-    Heronite-Setup-x86_64.exe     the per-user installer (Inno Setup 6,
+    Heronite-Setup-<arch>.exe     the per-user installer (Inno Setup 6,
                                   packaging\windows\heronite.iss)
   The minisign signatures for the in-app updater are made afterwards by
   scripts/sign-release.sh, with the Linux files.
@@ -30,10 +30,13 @@
   target\<profile> (target\release by default).
 .PARAMETER CargoProfile
   The Cargo profile to build and package: release (the default, what
-  releases ship) or quick (release without fat LTO, much faster to build;
-  the packaging CI of pull requests uses it).
+  releases ship) or quick (release without cross-crate LTO, much faster to build;
+  the x64 packaging CI of pull requests uses it).
 .PARAMETER Iscc
   Path to ISCC.exe.
+.PARAMETER Arch
+  Expected architecture of the native MSVC build (x86_64 or aarch64).
+  Select the matching Rust toolchain before running this script.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\windows\package.ps1
@@ -43,7 +46,9 @@ param(
     [switch]$NoBuild,
     [string]$Iscc,
     [ValidateSet('release', 'quick')]
-    [string]$CargoProfile = 'release'
+    [string]$CargoProfile = 'release',
+    [ValidateSet('x86_64', 'aarch64')]
+    [string]$Arch = 'x86_64'
 )
 
 Set-StrictMode -Version Latest
@@ -57,8 +62,9 @@ function Fail([string]$Message) {
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $Packaging = Join-Path $Root 'packaging\windows'
 $Dist = Join-Path $Root 'dist'
-$ZipName = 'Heronite-Portable-x86_64.zip'
-$SetupName = 'Heronite-Setup-x86_64.exe'
+$Arch = $Arch.ToLowerInvariant()
+$ZipName = "Heronite-Portable-$Arch.zip"
+$SetupName = "Heronite-Setup-$Arch.exe"
 
 & (Join-Path $PSScriptRoot 'test-installer-languages.ps1')
 
@@ -105,7 +111,18 @@ Write-Host "ISCC: $IsccExe"
 Push-Location $Root
 try {
     if (-not $NoBuild) {
-        & cargo build --profile $CargoProfile -p heronite -p heronite-epic-login -p heronite-ext-host --locked
+        $cargoArgs = @('build', '--profile', $CargoProfile, '-p', 'heronite', '-p', 'heronite-epic-login', '-p', 'heronite-ext-host', '--locked')
+        # CARGO_PROFILE_QUICK_OPT_LEVEL=0 does not override per-package entries
+        # inherited from [profile.release.package.*], so reset them explicitly
+        # for fast unoptimised CI packaging runs.
+        if ($CargoProfile -eq 'quick' -and $env:CARGO_PROFILE_QUICK_OPT_LEVEL -eq '0') {
+            $pkgNames = Select-String -Path (Join-Path $Root 'Cargo.toml') -Pattern '^\[profile\.release\.package\.([A-Za-z0-9_-]+)\]' |
+                ForEach-Object { $_.Matches[0].Groups[1].Value }
+            foreach ($pkg in $pkgNames) {
+                $cargoArgs += @('--config', "profile.quick.package.$pkg.opt-level=0")
+            }
+        }
+        & cargo @cargoArgs
         if ($LASTEXITCODE -ne 0) { Fail "cargo build failed ($LASTEXITCODE)" }
     }
     $meta = & cargo metadata --format-version 1 --no-deps --locked | ConvertFrom-Json
@@ -117,8 +134,23 @@ $BinDir = Join-Path $meta.target_directory $CargoProfile
 $Exe = Join-Path $BinDir 'heronite-rs.exe'
 $LoginExe = Join-Path $BinDir 'heronite-epic-login.exe'
 $ExtHostExe = Join-Path $BinDir 'heronite-ext-host.exe'
+# Windows on ARM can run x64 binaries under emulation, so a successful
+# smoke test alone cannot establish that the payload is native.
+$expectedMachine = if ($Arch -eq 'aarch64') { 0xAA64 } else { 0x8664 }
 foreach ($f in @($Exe, $LoginExe, $ExtHostExe)) {
     if (-not (Test-Path -LiteralPath $f)) { Fail "$f not found (build it, or drop -NoBuild)" }
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($f))
+    try {
+        $reader.BaseStream.Position = 0x3c
+        $reader.BaseStream.Position = $reader.ReadUInt32()
+        if ($reader.ReadUInt32() -ne 0x4550) { Fail "$f has no PE signature" }
+        $machine = $reader.ReadUInt16()
+        if ($machine -ne $expectedMachine) {
+            Fail ("$f has PE machine 0x{0:X4}, expected $Arch (0x{1:X4})" -f $machine, $expectedMachine)
+        }
+    } finally {
+        $reader.Dispose()
+    }
 }
 
 $Signing = Test-Signing
@@ -143,8 +175,9 @@ foreach ($name in @($ZipName, $SetupName)) {
 # Portable zip: exactly these files, under Heronite/ (forward slashes: the
 # zip format's separator; Compress-Archive in PowerShell 5.1 writes
 # backslashes). Never data, config or cache.
-Add-Type -AssemblyName System.IO.Compression
-Add-Type -AssemblyName System.IO.Compression.FileSystem
+# Prefer 7-Zip's maximum-effort standard Deflate (method 8, 100% compatible
+# with Windows Explorer, .NET ZipFile and heronite-update's zip crate) when
+# available, falling back to .NET ZipFile.
 $ZipPath = Join-Path $Dist $ZipName
 $entries = [ordered]@{
     'Heronite/heronite.exe'                    = $Exe
@@ -153,18 +186,56 @@ $entries = [ordered]@{
     'Heronite/portable.txt'                    = (Join-Path $Packaging 'portable.txt')
     'Heronite/LICENSE'                         = (Join-Path $Root 'LICENSE')
 }
-$zip = [System.IO.Compression.ZipFile]::Open($ZipPath, [System.IO.Compression.ZipArchiveMode]::Create)
-try {
-    foreach ($e in $entries.GetEnumerator()) {
-        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $e.Value, $e.Key, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+$SevenZip = $null
+$szCandidates = @()
+$szCmd = Get-Command 7z.exe -ErrorAction SilentlyContinue
+if ($szCmd) { $szCandidates += $szCmd.Source }
+foreach ($dir in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+    if ($dir) { $szCandidates += (Join-Path $dir '7-Zip\7z.exe') }
+}
+foreach ($c in $szCandidates) {
+    if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { $SevenZip = $c; break }
+}
+if ($SevenZip) {
+    $stage = Join-Path ([IO.Path]::GetTempPath()) ('heronite-zip-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    try {
+        foreach ($e in $entries.GetEnumerator()) {
+            $dst = Join-Path $stage ($e.Key -replace '/', '\')
+            New-Item -ItemType Directory -Force (Split-Path -Parent $dst) | Out-Null
+            Copy-Item -LiteralPath $e.Value -Destination $dst -Force
+        }
+        Push-Location $stage
+        try {
+            $relPaths = @($entries.Keys | ForEach-Object { $_ -replace '/', '\' })
+            & $SevenZip a -tzip -mm=Deflate -mx=9 -mfb=258 -mpass=15 -bd -y -- $ZipPath @relPaths | Out-Null
+            if ($LASTEXITCODE -ne 0) { Fail "7z failed ($LASTEXITCODE)" }
+        } finally {
+            Pop-Location
+        }
+    } finally {
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     }
-} finally {
-    $zip.Dispose()
+} else {
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $level = if ([Enum]::IsDefined([System.IO.Compression.CompressionLevel], 'SmallestSize')) {
+        [System.IO.Compression.CompressionLevel]::SmallestSize
+    } else {
+        [System.IO.Compression.CompressionLevel]::Optimal
+    }
+    $zip = [System.IO.Compression.ZipFile]::Open($ZipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($e in $entries.GetEnumerator()) {
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $e.Value, $e.Key, $level) | Out-Null
+        }
+    } finally {
+        $zip.Dispose()
+    }
 }
 Write-Host "wrote $ZipPath"
 
 # Installer.
-$isccArgs = @('/Q', "/DAppVersion=$Version", "/DBinDir=$BinDir", "/DOutputDir=$Dist")
+$isccArgs = @('/Q', "/DAppVersion=$Version", "/DAppArch=$Arch", "/DBinDir=$BinDir", "/DOutputDir=$Dist")
 if ($Signing) {
     # Inno Setup runs this for the setup and the uninstaller; $f is the file,
     # $q a quote. The certificate settings reach sign.ps1 through the

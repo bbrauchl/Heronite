@@ -1,4 +1,4 @@
-use gpui_kit::component::input::InputState;
+use gpui_kit::base::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use heronite_i18n::tr;
@@ -75,13 +75,13 @@ impl ModsPanel {
         let effective_nexus = v.g.info.nexus_domain.clone().unwrap_or_default();
         let effective_store = v.g.info.thunderstore.clone().unwrap_or_default();
         let current_root = v.g.list.links.mod_root.clone().unwrap_or_default();
-        if nexus == effective_nexus && store == effective_store && root.trim_matches('/') == current_root {
+        if nexus == effective_nexus && store == effective_store && root.trim_end_matches('/') == current_root {
             return;
         }
         let links = GameLinks {
             nexus_domain: opt(nexus),
             thunderstore: opt(store),
-            mod_root: opt(root.trim_matches('/').to_string()),
+            mod_root: opt(root.trim_end_matches('/').to_string()),
             ..Default::default()
         };
         let key = self.key.clone();

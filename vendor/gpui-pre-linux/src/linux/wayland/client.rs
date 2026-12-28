@@ -75,7 +75,6 @@ use wayland_protocols::{
     wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1},
     xdg::dialog::v1::client::xdg_dialog_v1::XdgDialogV1,
 };
-use wayland_protocols_plasma::blur::client::{org_kde_kwin_blur, org_kde_kwin_blur_manager};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 use xkbcommon::xkb::ffi::XKB_KEYMAP_FORMAT_TEXT_V1;
 use xkbcommon::xkb::{self, KEYMAP_COMPILE_NO_FLAGS, Keycode};
@@ -100,6 +99,7 @@ use crate::linux::{
     },
     xdg_desktop_portal::{Event as XDPEvent, XDPEventSource},
 };
+use gpui::layer_shell::KeyboardInteractivity;
 use gpui::{
     AnyWindowHandle, Bounds, Capslock, CursorStyle, DevicePixels, ExternalDragPayload,
     FileDragPaths, FileDropEvent, ForegroundExecutor, GraphicalEnvironment, KeyDownEvent,
@@ -255,7 +255,6 @@ pub struct Globals {
         Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
     pub decoration_manager: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
     pub layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
-    pub blur_manager: Option<org_kde_kwin_blur_manager::OrgKdeKwinBlurManager>,
     pub text_input_manager: Option<zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
     pub gesture_manager: Option<zwp_pointer_gestures_v1::ZwpPointerGesturesV1>,
     pub dialog: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
@@ -306,7 +305,6 @@ impl Globals {
             fractional_scale_manager: globals.bind(&qh, 1..=1, ()).ok(),
             decoration_manager: globals.bind(&qh, 1..=1, ()).ok(),
             layer_shell: globals.bind(&qh, 1..=5, ()).ok(),
-            blur_manager: globals.bind(&qh, 1..=1, ()).ok(),
             text_input_manager: globals.bind(&qh, 1..=1, ()).ok(),
             gesture_manager: globals.bind(&qh, 1..=3, ()).ok(),
             dialog: globals.bind(&qh, dialog_v..=dialog_v, ()).ok(),
@@ -386,6 +384,8 @@ pub(crate) struct WaylandClientState {
     pub modifiers: Modifiers,
     pub capslock: Capslock,
     held_keys: HeldKeys,
+    /// Heronite: do not hand a key still held on a layer to the next window.
+    release_layer_on_key_up: Option<(AnyWindowHandle, Keycode)>,
     axis_source: AxisSource,
     pub mouse_location: Option<Point<Pixels>>,
     continuous_scroll_delta: Option<Point<Pixels>>,
@@ -553,6 +553,25 @@ pub(crate) enum PendingActivation {
 }
 
 impl WaylandClientState {
+    fn apply_layer_keyboard(&self, handle: AnyWindowHandle, mode: KeyboardInteractivity) {
+        if let Some(window) = self.windows.values().find(|w| w.handle() == handle)
+            && let Some(layer) = window.layer_surface()
+        {
+            layer.set_keyboard_interactivity(super::layer_shell::wayland_keyboard_interactivity(mode));
+            window.surface().commit();
+        }
+    }
+
+    /// A focus loss also ends the wait: the release will go elsewhere.
+    fn finish_layer_release(&mut self, key: Option<Keycode>) {
+        if let Some((handle, held)) = self.release_layer_on_key_up
+            && key.is_none_or(|k| k == held)
+        {
+            self.release_layer_on_key_up = None;
+            self.apply_layer_keyboard(handle, KeyboardInteractivity::None);
+        }
+    }
+
     fn consume_startup_activation_token(&mut self, surface: &wl_surface::WlSurface) {
         let Some(startup_activation_token) = self.startup_activation_token.take() else {
             return;
@@ -1119,6 +1138,7 @@ impl WaylandConnection {
             },
             capslock: Capslock { on: false },
             held_keys: HeldKeys::default(),
+            release_layer_on_key_up: None,
             scroll_event_received: false,
             axis_source: AxisSource::Wheel,
             mouse_location: None,
@@ -1506,6 +1526,23 @@ impl WaylandConnection {
         self.0.borrow_mut().clipboard.read()
     }
 
+    /// Heronite: XWayland repeats a key held when focus returns to the game.
+    pub(crate) fn set_layer_keyboard_interactivity(&self, handle: AnyWindowHandle, mode: KeyboardInteractivity) {
+        let mut state = self.0.borrow_mut();
+        if state.release_layer_on_key_up.is_some_and(|(h, _)| h == handle) {
+            state.release_layer_on_key_up = None;
+        }
+        if mode == KeyboardInteractivity::None
+            && let Some(key) = state.repeat.current_keycode
+            && state.keyboard_focused_window.as_ref().is_some_and(|w| w.handle() == handle && w.layer_surface().is_some())
+        {
+            state.repeat.current_id += 1;
+            state.release_layer_on_key_up = Some((handle, key));
+            return;
+        }
+        state.apply_layer_keyboard(handle, mode);
+    }
+
     pub(crate) fn active_window(&self) -> Option<AnyWindowHandle> {
         self.0
             .borrow_mut()
@@ -1672,9 +1709,7 @@ delegate_noop!(WaylandClientStatePtr: ignore wp_fractional_scale_manager_v1::WpF
 delegate_noop!(WaylandClientStatePtr: ignore zxdg_decoration_manager_v1::ZxdgDecorationManagerV1);
 delegate_noop!(WaylandClientStatePtr: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
 delegate_noop!(WaylandClientStatePtr: ignore xdg_positioner::XdgPositioner);
-delegate_noop!(WaylandClientStatePtr: ignore org_kde_kwin_blur_manager::OrgKdeKwinBlurManager);
 delegate_noop!(WaylandClientStatePtr: ignore zwp_text_input_manager_v3::ZwpTextInputManagerV3);
-delegate_noop!(WaylandClientStatePtr: ignore org_kde_kwin_blur::OrgKdeKwinBlur);
 delegate_noop!(WaylandClientStatePtr: ignore wp_viewporter::WpViewporter);
 delegate_noop!(WaylandClientStatePtr: ignore wp_viewport::WpViewport);
 delegate_noop!(WaylandClientStatePtr: ignore wp_presentation::WpPresentation);
@@ -2111,6 +2146,8 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 state.keyboard_focused_window = None;
                 state.enter_token.take();
                 state.held_keys.clear();
+                state.finish_layer_release(None);
+                state.repeat.current_keycode = None;
                 // Prevent keyboard events from repeating after opening e.g. a file chooser and closing it quickly
                 state.repeat.current_id += 1;
                 state.restore_cursor_after_hide();
@@ -2177,7 +2214,10 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                     wl_keyboard::KeyState::Pressed => held
                         .held_keys
                         .press(held.keymap_state.as_ref().unwrap(), keycode),
-                    wl_keyboard::KeyState::Released => held.held_keys.release(keycode),
+                    wl_keyboard::KeyState::Released => {
+                        held.held_keys.release(keycode);
+                        held.finish_layer_release(Some(keycode));
+                    }
                     _ => {}
                 }
 
