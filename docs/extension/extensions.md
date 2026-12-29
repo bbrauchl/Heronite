@@ -1329,9 +1329,9 @@ extension is turned off, stopped or removed while its question is open, the
 dialog closes, and the call fails as every pending call of a stopped
 extension does. The time the user takes
 to answer is not counted in the handler's limits (see [Limits](#limits)).
-In console mode the question is a console dialog: the controller (or Enter
-and Esc) answers it, and `ui.prompt`'s text is typed on the on-screen
-keyboard.
+In console mode, the user can answer with the controller or with Enter and
+Esc. In `ui.prompt`, the on-screen keys and a physical keyboard both edit
+the same text.
 
 `ui.notify` may give the toast one button: `{ message, title?, tone?,
 action: { label, command, args? } }`. A click runs `command` as its palette
@@ -2257,7 +2257,9 @@ accepted by older releases, where it does nothing.
 ## Surfaces (HUI)
 
 Use [responsive HUI layouts](hui-layout.md) to wrap a row of controls,
-constrain page width or collapse a group of fields.
+constrain page width or collapse a group of fields. A `card` or `layout`
+can show [art behind its contents](hui-layout.md#background-images)
+with `backgroundImage`.
 
 A surface is drawn by Heronite from a JSON frame the script returns; the
 script never touches pixels. `onSurface` answers
@@ -2302,12 +2304,16 @@ export function onSurface({ surface, phase, state, msg }, ctx) {
   id>"/>`, in its `focus.xml` or `drawer.xml` (see
   [Using what extensions add](themes.md#using-what-extensions-add)).
 - **Nodes**: `layout`, `disclosure`, `stack`, `row`, `section`, `card`, `tabs`, `divider`, `spacer`,
-  `text`, `rich` (markdown), `image` (`ext-asset:`, `game-art:<key>`,
-  `https://`), `video` (`ext-asset:` or `handle:<picked file>`, `onEnd`),
+  `text`, `rich` (markdown), `image` (`ext-asset:`, `game-art:<key>`, `game-hero:<key>`,
+  public `https://`), `video` (`ext-asset:` or `handle:<picked file>`, `onEnd`),
   `icon`, `badge`, `kv`, `stat`, `banner`, `empty`, `progress`, `list`,
   `table`, `chart`, `diff`, `gameGrid`, `externalGrid`, `textInput`, `search`,
   `number`, `switch`, `select`, `segmented`, `checkbox`, `folderPicker`,
   `filePicker`, `button` (`confirm` asks first), `link`.
+- **Remote pictures** in `image`, `externalGrid` and `backgroundImage`
+  use direct HTTPS connections to public addresses. The image loader
+  bypasses proxies and checks each redirect. Package artwork you need
+  offline under `assets/`.
 - **Messages**: a button sends `{ action, values }` (the text fields'
   values); an input with `onChange` sends `{ action, name, value }`.
 - **Effects**: `close`, `toast`, `navigate`, `openSurface`, `schedule`
@@ -2667,6 +2673,9 @@ copy). What it keeps (settings, storage, grants) is in
 saved stay in the system's keyring.
 
 ## Sharing it
+
+[Publish compatible releases](catalog-releases.md) to keep earlier versions
+installable when a new release needs a newer Heronite.
 
 ```sh
 heronite-rs ext pack my-extension dist                      # dist/my-extension-1.0.0.heronite-ext

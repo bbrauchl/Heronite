@@ -34,6 +34,13 @@ through `[patch.crates-io]` in the workspace `Cargo.toml`. Changes, in
   the connection's (`display_connection.rs`) and each client's `show_cursor` call the
   existing `restore_cursor_after_hide`.
 
+- `set_layer_keyboard_interactivity` (`src/linux.rs`, exported from the crate root,
+  through the same `Weak`, `LinuxPlatform` and the Wayland connection) changes the
+  keyboard mode of a live layer surface. The controller-opened overlay takes
+  the keyboard only while editing a note. If the closing key is down, the
+  handoff waits for its release so XWayland cannot repeat it in the game.
+  GPUI sets the mode only at creation.
+
 - `replace_activation_token` (`src/linux.rs`, exported from the crate root (`src/gpui_linux.rs`),
   through the same `Weak`, `LinuxPlatform::replace_activation_token_now` and the connection's
   and each client's `replace_activation_token`): swaps the Wayland client's
@@ -64,6 +71,11 @@ through `[patch.crates-io]` in the workspace `Cargo.toml`. Changes, in
 - GPU logging: the Wayland client logs the GPU the compositor reported, and
   `prime_vulkan_context` logs why it fell back, under the target `gpui_linux::gpu`,
   which the app's logger keeps at info (`app/src/main.rs`, `log_enabled`).
+
+- Binary size: drops the unused `wayland-protocols-plasma` (KDE window blur,
+  which Heronite never requests) and `ashpd/trash` portal feature (Heronite
+  uses the `trash` crate directly), removing ~453 KB of generated protocol
+  tables from `.rodata`.
 
 To update: copy the new release from `~/.cargo/registry/src/*/` over this
 folder (without its `Cargo.lock`) and apply these changes again.

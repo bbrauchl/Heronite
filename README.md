@@ -35,8 +35,8 @@ Coming from Heroic, Lutris, Bottles, Faugus, or Playnite? Heronite imports your 
 | Download | Details |
 |:---|:---|
 | **🐧 [Linux AppImage](https://github.com/RafaelGoulartB/Heronite/releases/latest/download/Heronite-x86_64.AppImage)** | Any distro · Self-updating |
-| **🪟 [Windows Installer](https://github.com/RafaelGoulartB/Heronite/releases/latest/download/Heronite-Setup-x86_64.exe)** | Windows 10/11 · No admin required |
-| **🪟 [Windows Portable](https://github.com/RafaelGoulartB/Heronite/releases/latest/download/Heronite-Portable-x86_64.zip)** | Extract the ZIP and run |
+| **🪟 Windows x64** · [Installer](https://github.com/RafaelGoulartB/Heronite/releases/latest/download/Heronite-Setup-x86_64.exe) · [Portable ZIP](https://github.com/RafaelGoulartB/Heronite/releases/latest/download/Heronite-Portable-x86_64.zip) | Windows 10/11 · Intel and AMD |
+| **🪟 Windows ARM64** · [Installer](https://github.com/RafaelGoulartB/Heronite/releases/latest/download/Heronite-Setup-aarch64.exe) · [Portable ZIP](https://github.com/RafaelGoulartB/Heronite/releases/latest/download/Heronite-Portable-aarch64.zip) | Windows 11 on ARM · Snapdragon |
 
 **Other installation options**
 
@@ -76,6 +76,8 @@ The Windows files are not code-signed yet, so SmartScreen may warn about them: c
 
 ## Stores and launchers
 
+In **Stores and apps**, select a store and click the gear in the upper-right corner of [**Your library**](assets/screenshots/store-library.webp) to open [**Library settings**](assets/screenshots/store-library-settings.webp). Turn off **Read my Ubisoft Connect library**, for example, to stop automatic imports and keep the games already in your Collection. To clear those imports too, choose **Remove games imported from Ubisoft Connect** and confirm. This turns off reading and removes those games and their play history without uninstalling anything. Games you added yourself stay.
+
 - **Epic Games, GOG, and Amazon Games:** log in and install, update, repair, or move games from one download queue. On Windows, games from their official launchers come in without downloading again.
 - **itch.io:** log in with your browser (Linux) or an API key; the games your account bought or claimed come in, and you install, update, and uninstall them from the same download queue, through butler, itch.io's own tool. When a game has several files, you choose which one to install, can keep more than one, and pick the one Play starts. Windows-only games run under Wine/Proton on Linux.
 - **Steam:** your library comes in by itself, no login needed.
@@ -111,6 +113,7 @@ The Windows files are not code-signed yet, so SmartScreen may warn about them: c
 - **Statistics:** play time by week, month, or year, plus a yearly backlog goal.
 - **Year in review:** your year as full-screen stories, with a card to share.
 - **Sessions:** every launch is recorded, and screenshots are matched to the game.
+- **Games you open elsewhere:** [count play time from other stores, shortcuts and game executables](#games-started-outside-heronite) while Heronite is open or in the tray.
 
 <table>
   <tr>
@@ -123,9 +126,25 @@ The Windows files are not code-signed yet, so SmartScreen may warn about them: c
   </tr>
 </table>
 
+### Games started outside Heronite
+
+Under [**Settings → General → Games**](assets/screenshots/outside-games.webp), turn on **Count games started outside Heronite** to follow Steam. Turn on **Also check running programs** for other ways of starting a game. Both switches start off. If you already enabled Steam tracking, the second switch stays off until you choose it.
+
+Keep Heronite open or in the tray. Every five seconds, it looks for installed games in your Collection. You can start a game from a store, a desktop shortcut, a terminal, a mod manager or the executable itself. Time starts when Heronite recognizes the game. As with games started from Heronite, the timeline and statistics skip sessions shorter than two minutes.
+
+- On Linux and Windows, Heronite matches the game program or its installation folder. This works with Battle.net, the EA app, Ubisoft Connect, Rockstar, Epic, GOG, Amazon, itch.io, Zoom, Steam and games you added or imported from other launchers.
+- On Linux, it also recognizes Wine and Proton paths, AppImages, Flatpak app IDs and Snap games. On Windows, it can identify Microsoft Store and Xbox games by application or package ID.
+- Emulated games need a known emulator and a ROM visible in its launch arguments. Choosing a ROM inside an open emulator may leave no way to identify it.
+
+If a game is missed or a tool in its folder counts as play, open **Game settings → Start**. Choose the exact game program to follow (emulators still need a ROM), or enable **Ignore this game when started outside Heronite**. Turning off tracking keeps the time recorded so far and leaves the game running.
+
+Heronite skips ambiguous matches. Browser and streaming sessions, protected processes, games outside the sandbox's view and very short launches can go undetected. Detecting a session does not run your launch scripts or start companion programs.
+
 ## Console mode
 
 A controller-first layout for the couch or a TV. Turn it on from the ☰ menu, the palette, or with `--console`.
+
+Whenever the [on-screen keyboard](assets/screenshots/console-keyboard.webp) opens, you can also type on a physical keyboard. Press Enter to confirm or Esc to cancel. In notes and game descriptions, Shift+Enter starts a new line.
 
 - **Themes:** eight layouts (Shelves, Spotlight, Cinema, Grid, Wheel, and more), with your own covers, colours, fonts, and menus.
 - **Share them:** seven built-in themes, or export yours as a `.heronite-theme.json` file.

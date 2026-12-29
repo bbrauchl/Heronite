@@ -15,6 +15,7 @@ log = { workspace = true }
 ureq = { workspace = true }
 sha2 = { workspace = true }
 roxmltree = { workspace = true }
+image = { workspace = true, features = ["tga", "png"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
@@ -34,3 +35,8 @@ required-features = ["manual-tests"]
 
 [lints]
 workspace = true
+
+[[test]]
+name = "kernel_overlay"
+harness = false
+required-features = ["manual-tests"]

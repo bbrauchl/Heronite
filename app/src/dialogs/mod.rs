@@ -68,7 +68,7 @@ pub use metadata_update::hub as metadata_wizard;
 
 use std::sync::Arc;
 
-use gpui_kit::component::input::InputState;
+use gpui_kit::base::input::InputState;
 use gpui_kit::*;
 use heronite_data::{AppPaths, DataPaths, Library};
 
@@ -115,9 +115,6 @@ pub fn handle_escape(view: &AnyView, window: &mut Window, cx: &mut App) -> bool 
         return d.update(cx, |d, cx| d.on_escape(cx));
     }
     if let Ok(d) = view.clone().downcast::<batch_edit::BatchEditDialog>() {
-        return d.update(cx, |d, cx| d.on_escape(cx));
-    }
-    if let Ok(d) = view.clone().downcast::<mods::ModsDialog>() {
         return d.update(cx, |d, cx| d.on_escape(cx));
     }
     if let Ok(d) = view.clone().downcast::<mod_installer::ModInstallerDialog>() {

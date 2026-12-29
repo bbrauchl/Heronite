@@ -204,11 +204,17 @@ let
     (lib.getExe nativeRun)
   ];
 
+  # Named `[profile.release.package.*]` entries in Cargo.toml are not reset by
+  # `CARGO_PROFILE_RELEASE_*` environment variables, so `fastBuild` overrides
+  # them explicitly via `--config`.
+  releasePackageOverrides = builtins.attrNames (
+    (builtins.fromTOML (builtins.readFile ../../Cargo.toml)).profile.release.package or { }
+  );
+
   # How Cargo compiles, for the app and for dependencies.nix.
   buildArgs = {
-    # Cargo.toml uses fat LTO with 1 codegen unit (~20 min and ~8.5 GiB RAM for
-    # 6 MB less binary, same startup time). Thin LTO keeps Nix builds practical
-    # on user machines and CI runners without a binary cache.
+    # Cargo.toml's thin LTO, with 16 codegen units for the dependencies too:
+    # what this package was measured with.
     env =
       if fastBuild then
         {
@@ -236,7 +242,19 @@ let
     ++ lib.optionals withEpicLogin [
       "-p"
       "heronite-epic-login"
-    ];
+    ]
+    ++ lib.optionals fastBuild (
+      [
+        "--config"
+        "profile.release.package.heronite.codegen-units=256"
+        "--config"
+        "profile.release.package.heronite.strip=false"
+      ]
+      ++ lib.concatMap (pkg: [
+        "--config"
+        "profile.release.package.${pkg}.opt-level=0"
+      ]) releasePackageOverrides
+    );
 
     nativeBuildInputs = [
       pkg-config

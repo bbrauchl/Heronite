@@ -62,7 +62,9 @@ pub(crate) fn global_entries(cx: &App) -> Vec<Entry> {
     let mut v = sources::static_entries();
     let signed_in = crate::services::downloads_started(cx).map(|s| s.read(cx).account().logged_in);
     if let Some(e) = v.iter_mut().find(|e| e.act == Act::EpicUpdates) {
-        if signed_in == Some(false) {
+        if let Some(reason) = crate::pages::store_reading::disabled_reason(heronite_data::store_libraries::Source::Epic, cx) {
+            e.disable(reason);
+        } else if signed_in == Some(false) {
             e.disable(tr!("Sign in to Epic Games first"));
         }
     }
@@ -279,6 +281,9 @@ impl CollectionView {
 
     /// Every keystroke of the window, before anything else sees it.
     fn palette_key(&mut self, ks: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if crate::ui::input_context_menu_open(window, cx) {
+            return false;
+        }
         // F11: fullscreen on / off, in both modes (`--fullscreen` starts there).
         let plain = !ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.platform && !ks.modifiers.shift;
         if ks.key == "f11" && plain {

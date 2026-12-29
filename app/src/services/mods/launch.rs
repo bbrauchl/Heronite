@@ -48,18 +48,24 @@ fn with_extension_env(mods: Option<AppliedMods>, env: Vec<(String, String)>) -> 
             applied.env.extend(env);
             applied
         }
-        None => AppliedMods { env, summary: format!("Extensions added to the environment: {names}"), guard: Box::new(()) },
+        None => AppliedMods {
+            command_prefix: Vec::new(),
+            env,
+            summary: format!("Extensions added to the environment: {names}"),
+            guard: Box::new(()),
+        },
     })
 }
 
 /// Takes away the mods a game kept when the app that applied them quit before the game ended (an overlay on Linux, the files in its folder on Windows).
 fn release_of(paths: &DataPaths, game_key: &str) {
     let root = ModsRoot::default_for(paths);
-    if !root.game(game_key).list_file().is_file() {
+    let dirs = root.game(game_key);
+    if !dirs.list_file().is_file() {
         return;
     }
     let Ok(game) = facts::find_game(paths, game_key) else { return };
-    if let Some(dir) = facts::resolve(paths, &game).dir {
+    if let Some(dir) = facts::game_dir(paths, &game, &store::load(&dirs).links) {
         deployment::release(&root, &dir);
     }
 }
@@ -68,15 +74,24 @@ fn apply_to(paths: &DataPaths, game_key: &str, status: &mut dyn FnMut(&str)) -> 
     let root = ModsRoot::default_for(paths);
     let dirs = root.game(game_key);
     // Most games have no mods: a file check, nothing else.
-    if !dirs.list_file().is_file() || !store::load(&dirs).applies() {
+    if !dirs.list_file().is_file() {
+        return Ok(None);
+    }
+    let list = store::load(&dirs);
+    if !list.applies() {
         return Ok(None);
     }
     status(tr!("Applying mods…"));
     let game = facts::find_game(paths, game_key)?;
-    let found = facts::resolve(paths, &game);
+    let found = facts::resolve(paths, &game, &list.links);
     let game_dir = found.dir.ok_or_else(|| {
         tr!("The folder of {game} was not found on this computer, so its mods cannot be applied", game = game.title.clone())
     })?;
+    #[cfg(target_os = "linux")]
+    if found.through_steam && list.deployment_backend == heronite_mods::DeploymentBackend::KernelOverlayfs {
+        let app_id = game.steam_app_id.as_deref().unwrap_or_default();
+        super::steam::require_kernel_wrapper(paths, app_id, game_key)?;
+    }
     let tools_bin = paths.root.join("tools/bin");
     // Windows: the user's own folders (Documents may be OneDrive's).
     let (local_app_data, documents) = (dirs::data_local_dir().unwrap_or_default(), dirs::document_dir().unwrap_or_default());
@@ -85,13 +100,15 @@ fn apply_to(paths: &DataPaths, game_key: &str, status: &mut dyn FnMut(&str)) -> 
     } else {
         found.prefix.as_deref().filter(|_| !found.native).map(UserHome::Prefix)
     };
+    let known = games::find(game.steam_app_id.as_deref(), &game.title);
     let request = ApplyRequest {
         root: &root,
         tools_bin: &tools_bin,
         game_key,
         game_dir: &game_dir,
         home,
-        known: games::find(game.steam_app_id.as_deref(), &game.title),
+        known,
+        loose: heronite_mods::fluffy::loose::Layout::for_game(known, &game),
     };
     // Progress only comes while fuse-overlayfs downloads (first use).
     let mut downloading = false;
@@ -101,7 +118,12 @@ fn apply_to(paths: &DataPaths, game_key: &str, status: &mut dyn FnMut(&str)) -> 
         }
     };
     let applied = apply::apply(&request, &mut progress, &AtomicBool::new(false))?;
-    Ok(applied.map(|applied| AppliedMods { env: applied.env.clone(), summary: applied.summary.clone(), guard: Box::new(applied) }))
+    let Some(applied) = applied else { return Ok(None) };
+    #[cfg(target_os = "linux")]
+    let command_prefix = if let Some(layers) = applied.launch_layers() { super::steam::overlay_prefix(layers, false)? } else { Vec::new() };
+    #[cfg(not(target_os = "linux"))]
+    let command_prefix = Vec::new();
+    Ok(Some(AppliedMods { command_prefix, env: applied.env.clone(), summary: applied.summary.clone(), guard: Box::new(applied) }))
 }
 
 /// At start, off the UI thread: sweeps what an install that never finished left in each game's folder and, with `unmount_stale`, takes away the mods a crash left applied (those of the games in `running` stay).
@@ -127,11 +149,12 @@ fn folders_of(paths: &DataPaths, running: &[String]) -> Vec<PathBuf> {
         return Vec::new();
     }
     let Ok(library) = heronite_data::Library::load_with(paths, true) else { return Vec::new() };
+    let root = ModsRoot::default_for(paths);
     library
         .games
         .iter()
         .filter(|g| running.contains(&g.app_name))
-        .filter_map(|g| crate::services::game_folders::game_folders(paths, g).into_iter().next().map(|(_, dir)| dir))
+        .filter_map(|g| facts::game_dir(paths, g, &store::load(&root.game(&g.key)).links))
         .collect()
 }
 

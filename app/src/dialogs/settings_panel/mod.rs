@@ -39,7 +39,7 @@ pub use mako::quality_label;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use heronite_data::game_config::{self, Settings};
@@ -254,7 +254,7 @@ pub struct SettingsPanel {
     pub(super) presets: Vec<heronite_data::launch_presets::Preset>,
     pub(super) env_error: String,
     /// The environment variables edited as text (`NAME=value` lines), while open.
-    pub(super) env_text: Option<Entity<gpui_kit::component::input::TextareaState>>,
+    pub(super) env_text: Option<Entity<gpui_kit::base::input::TextareaState>>,
     pub(super) saves: SavesState,
     steam: Option<steam::SteamState>,
     protondb: protondb::ProtonDb,
@@ -770,7 +770,9 @@ impl SettingsPanel {
         let batch = std::mem::take(&mut self.queue);
         let (paths, home) = (self.paths.clone(), self.home.clone());
         let app = self.facts().map(|f| (f.app_name.clone(), f.client));
-        let outside_games = batch.iter().any(|(key, _)| key == heronite_launch::KEY_OUTSIDE_GAMES);
+        let outside_games = batch
+            .iter()
+            .any(|(key, _)| matches!(key.as_str(), heronite_launch::KEY_OUTSIDE_GAMES | heronite_launch::outside::KEY_OUTSIDE_PROGRAMS));
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_spawn(async move {
@@ -781,13 +783,14 @@ impl SettingsPanel {
                     }
                 })
                 .await;
+            if outside_games && res.is_ok() {
+                cx.update(crate::services::outside_games::apply);
+            }
             this.update(cx, |this, cx| {
                 this.writing = false;
                 if let Err(err) = res {
                     this.notice =
                         Some(Notice { text: tr!("Could not save settings: {err}", err = format!("{err:#}")).into(), error: true });
-                } else if outside_games {
-                    crate::services::outside_games::apply(cx);
                 }
                 this.flush(cx);
                 cx.notify();

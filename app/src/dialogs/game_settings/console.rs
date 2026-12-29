@@ -92,7 +92,7 @@ impl GameSettingsDialog {
     fn console_stop(&self, cx: &App) -> Stop {
         let stops = self.console_stops(cx);
         let at = self.console_nav.unwrap_or(match self.tab {
-            Tab::Details => Stop::Details,
+            Tab::Details | Tab::Mods => Stop::Details,
             Tab::Category(Section::Saves) if self.backups.is_some() => Stop::Backups,
             Tab::Category(s) => Stop::Category(s),
         });
@@ -463,6 +463,7 @@ impl GameSettingsDialog {
                 }
                 self.refresh_launch(&exe);
             }
+            Outcome::Changed(id, Value::Toggle(on)) if id.as_ref() == "track:ignore-outside" => self.ignore_outside(on, cx),
             Outcome::Changed(id, Value::Choice { index, .. }) if id.as_ref() == "track" => self.set_tracking_way(index, cx),
             Outcome::Changed(id, Value::Choice { index, .. }) if id.as_ref() == "start" => self.set_launch_by_command(index == 1, cx),
             Outcome::Activate(id) => match id.as_ref() {

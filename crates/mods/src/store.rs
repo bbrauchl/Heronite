@@ -30,6 +30,7 @@ pub fn load(dirs: &GameDirs) -> ModList {
             if list.format == 0 {
                 list.format = FORMAT;
             }
+            crate::order::reconcile(&mut list);
             list
         }
         Err(e) => {
@@ -94,13 +95,6 @@ pub fn unique_id(list: &ModList, base: &str) -> String {
     (2..).map(|n| format!("{slug}-{n}")).find(|id| list.get(id).is_none()).unwrap_or(slug)
 }
 
-/// Puts the mod at `to_index` of the load order (clamped to the end).
-pub fn move_mod(list: &mut ModList, id: &str, to_index: usize) {
-    let Some(from) = list.mods.iter().position(|m| m.id == id) else { return };
-    let entry = list.mods.remove(from);
-    list.mods.insert(to_index.min(list.mods.len()), entry);
-}
-
 pub fn rename_mod(list: &mut ModList, id: &str, name: &str) {
     let name = name.trim();
     if let (Some(m), false) = (list.get_mut(id), name.is_empty()) {
@@ -111,15 +105,26 @@ pub fn rename_mod(list: &mut ModList, id: &str, name: &str) {
 /// Removes the mod: its folder, its archive in `downloads/` when no other mod
 /// uses it, and its entry; saves the list.
 pub fn remove_mod(dirs: &GameDirs, list: &mut ModList, id: &str) -> io::Result<()> {
-    let Some(at) = list.mods.iter().position(|m| m.id == id) else { return Ok(()) };
+    if delete_mod(dirs, list, id)? {
+        save(dirs, list)?;
+    }
+    Ok(())
+}
+
+/// Deletes one download and updates the caller's list. The caller saves the
+/// list after any other downloads in the same operation have been processed.
+pub fn delete_mod(dirs: &GameDirs, list: &mut ModList, id: &str) -> io::Result<bool> {
+    let Some(at) = list.mods.iter().position(|m| m.id == id) else { return Ok(false) };
     remove_any(&dirs.mod_dir(id))?;
     let entry = list.mods.remove(at);
+    list.layer_order.retain(|layer| layer.mod_id != id);
+    list.hidden_fluffy_archives.remove(id);
     if let Some(archive) = entry.archive.as_deref().filter(|a| is_plain_name(a)) {
         if !list.mods.iter().any(|m| m.archive.as_deref() == Some(archive)) {
             let _ = remove_any(&dirs.downloads().join(archive));
         }
     }
-    save(dirs, list)
+    Ok(true)
 }
 
 fn is_plain_name(name: &str) -> bool {
@@ -129,7 +134,7 @@ fn is_plain_name(name: &str) -> bool {
 /// Deletes everything the mods root keeps for the game.
 pub fn forget_game(root: &ModsRoot, game_key: &str, game_dir: Option<&Path>) -> Result<(), String> {
     #[cfg(not(windows))]
-    let applied = game_dir.is_some_and(crate::deploy::is_mounted);
+    let applied = game_dir.is_some_and(|dir| crate::deploy::is_mounted(dir) || crate::deployment::in_use(root, dir));
     #[cfg(windows)]
     let applied = game_dir.is_some_and(|d| crate::deployment::in_use(root, d));
     if applied {
@@ -179,13 +184,34 @@ mod tests {
     }
 
     #[test]
+    fn legacy_package_and_hidden_components_gain_stable_slots() {
+        let t = tempfile::tempdir().unwrap();
+        let dirs = ModsRoot::at(t.path()).game("g");
+        fs::create_dir_all(dirs.root()).unwrap();
+        fs::write(
+            dirs.list_file(),
+            r#"{"mods":[{"id":"pack","enabled":true,"fluffy":[
+            {"key":"A","priority":3,"enabled":true},{"key":"heading","dummy":true},{"key":"B","priority":1}
+        ]},{"id":"zip","enabled":true}]}"#,
+        )
+        .unwrap();
+        let list = load(&dirs);
+        assert_eq!(list.layer_order.iter().map(|id| id.option.as_deref()).collect::<Vec<_>>(), [Some("B"), Some("A"), None]);
+        assert_eq!(crate::layers::enabled_layers(&list).len(), 2);
+        assert_eq!(list.deployment_backend, crate::DeploymentBackend::ConsolidatedStaticNlink);
+        save(&dirs, &list).unwrap();
+        assert_eq!(list, load(&dirs));
+    }
+
+    #[test]
     fn round_trips_and_lists_games() {
         let t = tempfile::tempdir().unwrap();
         let root = ModsRoot::at(t.path());
         assert!(game_keys(&root).is_empty());
         let mut list = load_or_new(&root, "legendary_Quail", "Skyrim");
         assert_eq!((list.game_key.as_str(), list.format, list.active), ("legendary_Quail", FORMAT, true));
-        list.mods.push(entry("a"));
+        list.deployment_backend = crate::DeploymentBackend::FuseOverlayfs;
+        list.put_installed(entry("a"), None);
         save(&root.game("legendary_Quail"), &list).unwrap();
         assert_eq!(load(&root.game("legendary_Quail")), list);
         assert_eq!(game_keys(&root), vec!["legendary_Quail".to_string()]);
@@ -205,16 +231,11 @@ mod tests {
     }
 
     #[test]
-    fn reorders_and_renames() {
+    fn renames() {
         let mut list = ModList::new("g", "G");
         for id in ["a", "b", "c"] {
             list.mods.push(entry(id));
         }
-        move_mod(&mut list, "a", 2);
-        assert_eq!(list.mods.iter().map(|m| m.id.as_str()).collect::<String>(), "bca");
-        move_mod(&mut list, "a", 0);
-        move_mod(&mut list, "c", 99);
-        assert_eq!(list.mods.iter().map(|m| m.id.as_str()).collect::<String>(), "abc");
         rename_mod(&mut list, "b", "  Better  ");
         rename_mod(&mut list, "c", "  ");
         assert_eq!((list.mods[1].name.as_str(), list.mods[2].name.as_str()), ("Better", "c"));

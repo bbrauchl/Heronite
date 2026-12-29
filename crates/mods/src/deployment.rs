@@ -1,10 +1,23 @@
 //! What the app asks about a game's applied mods, whatever the system: on
-//! Linux they are a `fuse-overlayfs` mount ([`crate::deploy`]), on Windows
+//! Linux they are a FUSE or kernel overlay ([`crate::deploy`]), on Windows
 //! files put into the game folder ([`crate::journal_deploy`]).
 
 use std::path::{Path, PathBuf};
 
 use crate::paths::ModsRoot;
+
+/// Resolve mappings after stale deployments have been recovered. Both
+/// backends project the same game-relative names, regardless of provider.
+pub(crate) type Renames = std::collections::HashMap<String, String>;
+pub(crate) type DeploymentPlan = std::collections::HashMap<usize, Renames>;
+pub(crate) trait Planner {
+    fn resolve(&self, game: &Path, roots: &[PathBuf], overwrite: &Path) -> Result<DeploymentPlan, String>;
+}
+impl Planner for () {
+    fn resolve(&self, _: &Path, _: &[PathBuf], _: &Path) -> Result<DeploymentPlan, String> {
+        Ok(DeploymentPlan::new())
+    }
+}
 
 /// Whether the game in `dir` runs with mods of ours applied (or a crash left
 /// them for the next start): its mods and overwrite folder are not to be
@@ -12,6 +25,10 @@ use crate::paths::ModsRoot;
 pub fn in_use(root: &ModsRoot, dir: &Path) -> bool {
     #[cfg(not(windows))]
     {
+        #[cfg(target_os = "linux")]
+        if crate::deploy::kernel::in_use(root.path(), dir) {
+            return true;
+        }
         crate::deploy::is_ours_mounted(root, dir)
     }
     #[cfg(windows)]

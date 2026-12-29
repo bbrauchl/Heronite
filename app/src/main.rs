@@ -26,6 +26,8 @@ use std::time::Instant;
 use gpui_kit::*;
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    heronite_mods::deploy::kernel::handle_cli();
     // First: on Windows this program may be started again only to send a helper (legendary, gogdl, nile) the Ctrl+C that asks it to stop.
     heronite_platform::process::init_stop_helper();
     // `--display-probe`: print the displays and exit, touching nothing else.
@@ -143,6 +145,7 @@ fn main() {
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx| {
             gpui_kit::init(cx);
+            ui::init_window_chrome(cx);
             assets::load_fonts(cx);
             // The desktop theme's fonts and tokens, before the first window.
             {
