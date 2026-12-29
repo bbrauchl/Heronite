@@ -164,7 +164,7 @@ impl ModsPanel {
                 panel().child(toggle_row(
                     "mods-force-pak-mods",
                     tr!("Force pak_mods"),
-                    Some(tr!("Always place PAK mods in pak_mods on launch. Leave off to follow REFramework's settings. This does not enable PAK loading in REFramework.")),
+                    Some(tr!("Use REFramework’s separate folder for mod PAKs even when support is unconfirmed. Leave off for automatic placement. Older loaders may ignore this folder or load mods out of order.")),
                     force,
                 ).on_click(cx.listener(move |this, _, _, cx| {
                     this.service.update(cx, |s, cx| s.set_force_pak_mods(&this.key, !force, cx));

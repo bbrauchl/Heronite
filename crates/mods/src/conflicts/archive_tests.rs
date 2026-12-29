@@ -92,6 +92,8 @@ fn forced_directory_checks_the_effective_config_and_game_version_without_writing
     assert_eq!(check(&list, wilds).len(), 1);
     fs::create_dir_all(dirs.overwrite()).unwrap();
     fs::write(dirs.overwrite().join("re2_fw_config.txt"), "IntegrityCheckBypass_LoadPakDirectory=true").unwrap();
+    assert!(check(&list, wilds)[0].contains("explicit PAK slots"));
+    fs::write(game.join("dinput8.dll"), crate::fluffy::paks::NAMED_LOADER).unwrap();
     assert!(check(&list, wilds).is_empty());
     assert_eq!(fs::read_to_string(game.join("re2_fw_config.txt")).unwrap(), "IntegrityCheckBypass_LoadPakDirectory=false");
     assert_eq!(fs::read(game.join("re_chunk_000.pak")).unwrap(), sample(4, &[42]));
