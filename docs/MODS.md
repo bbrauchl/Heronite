@@ -66,28 +66,27 @@ subdirectories, FOMOD placements and Thunderstore packages keep their paths.
 Games without a PAK profile, including Monster Hunter World, skip allocation.
 
 Heronite rebuilds the PAK filenames on **every launch**. No refresh or
-reinstallation is needed after a game update. The first mod follows the
-highest existing patch in the game's patch family. Subsequent numbers follow
-active layer order, then case-insensitive source path within each layer.
+reinstallation is needed after a game update. Numbers follow active layer
+order, then case-insensitive source path within each layer.
 Fixed placements and persistent writes also reserve slots. The stored mod
 files keep their original names.
 
 `pak_mods/` is an optional folder where REFramework looks for additional
-archives. This keeps mod archives separate from official patches. With
-[named slot support](https://github.com/praydog/REFramework/pull/1830),
-Heronite uses the full patch filename inside that folder to specify the
-slot independently of directory listing order. For example, if Wilds has
-15 patches and no other PAK mods, the first mod appears at
-`pak_mods/re_chunk_000.pak.sub_000.pak.patch_016.pak`.
+archives. Heronite follows Fluffy's naming convention in that folder.
+For example, `Cape.pak` becomes `pak_mods/x0000-Cape.pak` even if the game
+already has 15 official patches. If the highest existing prefix is `x0004-`,
+Heronite starts at `x0005-`. It replaces a previous prefix on an imported
+PAK when assigning the new number. REFramework builds that read files in
+directory listing order may load PAKs in a different order than their names
+suggest.
 
 The Fluffy provider checks the effective loader and its settings, including
-active layers and persistent game writes. It looks for the directory setting
-and named-target strings in `dinput8.dll`. If support is unconfirmed or the
-setting is off, Heronite uses numbered patches at the game root. With the
-Linux overlay these appear only while mounted. **Force pak_mods** overrides
-placement on compatible games without changing REFramework's settings.
-Forcing the folder on older loaders retains the `x0000-Cape.pak` naming
-convention. Those loaders may ignore the prefix or the entire folder.
+active layers and persistent game writes. If the active `dinput8.dll` lacks
+the directory setting or directory loading is disabled, Heronite uses
+numbered patches at the game root. For example, Wilds sub-patch 015 is
+followed by `re_chunk_000.pak.sub_000.pak.patch_016.pak`. Heronite creates
+no dummy patches. **Force pak_mods** overrides placement on compatible
+games without changing REFramework's settings.
 
 PAK conflicts use shared asset IDs.
 The details show the competing archives when asset paths are unavailable.

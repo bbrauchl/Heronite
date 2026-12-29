@@ -9,7 +9,6 @@
   "Force pak_mods is on, but REFramework was not detected. Install a compatible loader or turn off Force pak_mods in the Game tab.": "已强制使用 pak_mods，但未检测到 REFramework。请安装兼容的加载器或在“游戏”选项卡中关闭“强制使用 pak_mods”。",
   "Force pak_mods is on, but REFramework’s PAK directory loading is off or unreadable. Check the Alternate PAK Folder setting or turn off Force pak_mods in the Game tab.": "已强制使用 pak_mods，但 REFramework 的 PAK 目录加载功能已关闭或无法读取设置。请检查 Alternate PAK Folder 设置，或在“游戏”选项卡中关闭“强制使用 pak_mods”。",
   "Game files changed since the last modded launch. Check that your mods and loader support the current game version.": "自上次启用模组启动以来，游戏文件已有变化。请检查模组和加载器是否支持当前游戏版本。",
-  "Heronite could not confirm that this loader supports explicit PAK slots. Turn off Force pak_mods to preserve load order with numbered game patches.": "Heronite 无法确认此加载器是否支持指定 PAK 槽位。请关闭“强制使用 pak_mods”，通过带编号的游戏补丁保持加载顺序。",
   "Heronite could not confirm that {game} will load files from natives. Open the REFramework menu and check “Enable Loose File Loader”.": "Heronite 无法确认 {game} 是否会从 natives 加载文件。请检查 REFramework 菜单中的“Enable Loose File Loader”。",
   "Loose File Loader is off": "Loose File Loader 已关闭",
   "No free PAK number for {file}": "没有可供 {file} 使用的 PAK 编号",

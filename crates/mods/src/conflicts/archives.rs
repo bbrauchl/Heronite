@@ -41,8 +41,6 @@ pub(super) fn scan(
             scan.warnings.push(tr!("Force pak_mods is on, but REFramework was not detected. Install a compatible loader or turn off Force pak_mods in the Game tab.").into());
         } else if paks::directory_enabled(&roots) != Ok(true) {
             scan.warnings.push(tr!("Force pak_mods is on, but REFramework’s PAK directory loading is off or unreadable. Check the Alternate PAK Folder setting or turn off Force pak_mods in the Game tab.").into());
-        } else if !paks::supports_named_slots(&roots) {
-            scan.warnings.push(tr!("Heronite could not confirm that this loader supports explicit PAK slots. Turn off Force pak_mods to preserve load order with numbered game patches.").into());
         }
     }
     let game_version = game.and_then(pak_index::game_version);
