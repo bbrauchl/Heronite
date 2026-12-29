@@ -68,17 +68,18 @@ pub(super) fn run_steam(
         cancellable: true,
     });
     let install = shared.steam.uri_install(app_id, &*probe);
-    // Steam closes after the game, and starts silently, only when this launch
-    // is what opened it.
+    // Request a background launch even when handing off to an existing client.
+    // Only a client we started gets the startup grace period and auto-close.
     let opened_steam = !shared.steam.install_running(&*shared.procs, install.as_deref());
-    let silent_steam = opened_steam && GlobalSettings::load(&shared.paths).flag_or(KEY_START_SILENT, true);
+    let silent_steam = GlobalSettings::load(&shared.paths).flag_or(KEY_START_SILENT, true);
     // What Steam logs from here on tells whether it got the URI and whether
     // it is still preparing the launch (updates, shaders, runtime, setup).
     let marks = LogMarks::capture(&shared.steam.log_files());
     let content_marks = LogMarks::capture(&shared.steam.content_log_files());
     let sent_at = Instant::now();
     let open_result = if silent_steam {
-        let root = shared.steam.install_for_app(app_id);
+        let root = install.clone().unwrap_or_else(|| shared.steam.install_for_app(app_id));
+        log.info(if opened_steam { "Starting Steam with -silent" } else { "Requesting -silent from the running Steam client" });
         shared.spawner.open_steam_silent(uri, Some(&root))
     } else {
         shared.spawner.open_steam_uri(uri, install.as_deref())

@@ -892,6 +892,39 @@ fn real_programs_of_a_steam_games_own_launcher_are_followed_to_the_game() {
     fs::write(go("close"), "").unwrap();
 }
 
+#[test]
+fn steam_background_setting_also_applies_to_a_running_client_without_closing_it() {
+    use heronite_launch::steam::{KEY_CLOSE_AFTER_GAME, KEY_START_SILENT};
+    for silent in [true, false] {
+        let r = rig();
+        let log = write_steam_log(&r, "");
+        let config = serde_json::json!({ "defaultSettings": { KEY_CLOSE_AFTER_GAME: true, KEY_START_SILENT: silent } });
+        fs::create_dir_all(r.paths.global_config().parent().unwrap()).unwrap();
+        fs::write(r.paths.global_config(), config.to_string()).unwrap();
+        r.procs.start(77, if cfg!(windows) { "steam.exe" } else { "steam" }, None);
+        fs::write(r._dir.path().join("home/.steam/steam.pid"), "77").unwrap();
+        let uri = "steam://rungameid/400";
+        let plan = LaunchPlan::SteamUri { app_id: "400".into(), uri: uri.into(), extras: Default::default() };
+        r.launcher.launch(request("steam_400", plan)).unwrap();
+        assert!(matches!(next(&r.rx), LaunchEvent::Launching { .. }));
+        wait_until("Steam received the game URI", || !r.spawner.silent_steam_uris().is_empty() || !r.spawner.steam_installs().is_empty());
+        if silent {
+            assert_eq!(r.spawner.silent_steam_uris(), [uri]);
+            assert_eq!(r.spawner.silent_steam_roots(), [Some(r._dir.path().join("home/.steam/steam"))]);
+        } else {
+            assert!(r.spawner.silent_steam_uris().is_empty());
+            assert_eq!(r.spawner.steam_installs(), [None]);
+        }
+        r.procs.start(4242, "game.exe", None);
+        fs::OpenOptions::new().append(true).open(log).unwrap().write_all(b"Game process added : AppID 400 x ProcID 4242\n").unwrap();
+        assert!(matches!(next(&r.rx), LaunchEvent::Running { .. }));
+        r.procs.exit(4242);
+        assert!(matches!(next(&r.rx), LaunchEvent::Exited { .. }));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(r.spawner.uris(), [uri]);
+    }
+}
+
 /// Asked to close Steam after the game, Heronite does not while Steam says a game runs (Windows,
 /// where no `reaper` shows it).
 #[test]
@@ -909,6 +942,7 @@ fn steam_stays_open_after_the_game_while_it_says_another_one_runs() {
         fs::OpenOptions::new().append(true).open(&log).unwrap().write_all(b"Game process added : AppID 400 \"x\" ProcID 4242\n").unwrap();
         assert!(matches!(next(&r.rx), LaunchEvent::Running { .. }));
         // Steam opened with the launch: it runs from here.
+        assert_eq!(r.spawner.silent_steam_uris(), ["steam://rungameid/400"]);
         r.procs.start(77, if cfg!(windows) { "steam.exe" } else { "steam" }, None);
         fs::write(r._dir.path().join("home/.steam/steam.pid"), "77").unwrap();
         r.procs.set_steam_running_app(running);

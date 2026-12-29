@@ -67,7 +67,7 @@ pub trait Spawner: Send + Sync {
     fn open_with_steam(&self, uri: &str, _asked_at: std::time::Instant) -> io::Result<()> {
         self.open_uri(uri)
     }
-    /// Starts the Steam client silently (`-silent`) with `uri`, using `steam_root` (when known) to
+    /// Asks Steam to open `uri` with `-silent`, using `steam_root` (when known) to
     /// pick the right client install.
     fn open_steam_silent(&self, uri: &str, _steam_root: Option<&Path>) -> io::Result<()> {
         self.open_uri(uri)
@@ -526,7 +526,7 @@ impl Spawner for SystemSpawner {
     }
 
     fn open_steam_silent(&self, uri: &str, steam_root: Option<&Path>) -> io::Result<()> {
-        // The Steam to start is not running: one that is would be another install.
+        // Prefer the selected installation even if another Steam client is running.
         open_with_candidates(crate::steam_launcher::client_commands_for(&crate::probe::SystemProbe, &[], steam_root), &["-silent"], uri)
     }
 

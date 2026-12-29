@@ -418,8 +418,7 @@ impl SteamLocator {
     }
 }
 
-/// Global setting: start Steam silently (in the background, without its main window) when Heronite
-/// opens it for a game.
+/// Global setting: request `-silent` on game launches, including on a running client.
 pub const KEY_START_SILENT: &str = "heroniteStartSteamSilent";
 
 /// Global setting: close Steam once the game that made Heronite open it ends.
