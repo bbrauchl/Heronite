@@ -123,7 +123,7 @@ impl MetadataService {
         current: Option<&CollectionGameMetadata>,
     ) -> SourceGame {
         let has_steam_id = args.steam_app_id.as_deref().is_some_and(|s| !s.is_empty());
-        let file = (!has_steam_id || sources.needs_overlay()).then(|| self.local_meta_file()).flatten();
+        let file = (!has_steam_id || args.runner == "sideload" || sources.needs_overlay()).then(|| self.local_meta_file()).flatten();
         let overlay = file.as_deref().and_then(|f| f.games.get(&args.app_name));
         let mut game = SourceGame::new(args, overlay, current.map_or(&[], |md| md.platforms.as_slice()));
         game.year = current.and_then(|md| release_year(md.release_date.as_deref()));
@@ -174,6 +174,7 @@ impl MetadataService {
         with_ids.lutris_slug =
             game.lutris_slug.clone().or_else(|| current.as_ref().and_then(|c| c.lutris_slug.clone()).filter(|_| keeps("lutris")));
         let mut game_view = self.source_game(sources, &with_ids, current.as_ref());
+        let recomp = game_view.store.as_deref() == Some(heronite_data::sideload::RECOMP_SOURCE);
         // Whether the game is not on `source` (unlinked from it, here or before): it is not asked
         // until one of its games is pinned.
         let own_steam = std::cell::OnceCell::new();
@@ -255,6 +256,14 @@ impl MetadataService {
                 if !sources.downloaded(&self.paths, &d.id) {
                     return Plan::Not(NotAsked::NeedsDownload);
                 }
+                if recomp && pin.is_none() && d.id != STORE {
+                    // A port without a known original can still use the catalogue
+                    // and sources chosen by the player. Never reuse a project-name id.
+                    if game_view.title.is_empty() || game_view.platform.is_none() || !d.provides("platforms") || d.is_fallback() {
+                        return Plan::Not(NotAsked::NotForThisGame);
+                    }
+                    return Plan::Ask(None);
+                }
                 if let Some(id) = remembered.get(&d.id).filter(|_| pin.is_none() && linkable && game_view.steam_app_id.is_none()) {
                     return Plan::Ask(Some(id));
                 }
@@ -333,6 +342,30 @@ impl MetadataService {
             })
             .map(|(d, _, _)| d.id.clone())
             .collect();
+        if recomp {
+            // Even exact titles can belong to different releases (GameCube
+            // and Switch both have Paper Mario: The Thousand-Year Door).
+            for (d, _, lookup) in &mut lookups_done {
+                if d.id == STORE || pins.contains_key(&d.id) {
+                    continue;
+                }
+                let Lookup::Found(c) = lookup else { continue };
+                let same_game = c
+                    .match_name
+                    .as_deref()
+                    .is_some_and(|name| crate::util::normalize_title(name) == crate::util::normalize_title(&game_view.title));
+                let same_platform = c
+                    .metadata
+                    .platforms
+                    .iter()
+                    .filter_map(|p| crate::platforms::by_name(p))
+                    .any(|p| Some(p.id) == game_view.platform.as_deref());
+                if !same_game || !same_platform {
+                    *lookup = Lookup::NotFound;
+                    unrelated.push(d.id.clone());
+                }
+            }
+        }
         let year_of = |c: &MetadataCandidate| c.match_year.or_else(|| release_year(c.metadata.release_date.as_deref()));
         let others: Vec<i32> = lookups_done
             .iter()

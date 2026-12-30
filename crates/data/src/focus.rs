@@ -155,8 +155,13 @@ impl Details {
         wiki: Option<&WikiEntry>,
     ) -> Details {
         let extra = game.extra.as_ref();
+        // A PCGamingWiki entry cached under the project's name can describe
+        // a different game, even when the name matches exactly.
+        let recomp = meta.filter(|m| m.source == crate::sideload::RECOMP_SOURCE);
+        let wiki = wiki.filter(|_| recomp.is_none());
 
         let description_source = non_empty(metadata.and_then(|m| m.description.as_deref()))
+            .or_else(|| non_empty(recomp?.recomp.as_deref().map(|r| r.about.as_str())))
             .or_else(|| non_empty(extra_about(extra, "shortDescription")))
             .or_else(|| non_empty(extra_about(extra, "description")))
             .or_else(|| non_empty(steam.map(|s| s.short_description.as_str())))

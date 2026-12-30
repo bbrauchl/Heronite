@@ -1,6 +1,7 @@
 use super::*;
 use crate::{updates, Catalog, File, Source};
 use heronite_data::sideload_uninstall::mark_uninstalled;
+use heronite_data::{json_store, models::LocalMetaFile, sideload::RECOMP_SOURCE};
 use heronite_launch::net::FakeNet;
 use std::fs;
 use std::io::Write;
@@ -229,4 +230,48 @@ fn an_archive_in_an_archive_is_opened_and_a_lone_program_gets_a_stable_name() {
     let (recomp, net) = recomp("v2", name, program("v2"));
     install(&net, &pc.paths, &recomp, &recomp.builds[0], &pc.into, &AtomicBool::new(false), &|_| {}).unwrap();
     assert_eq!(pc.starts(&app), pc.into.join("Party Recompiled").join(kept));
+}
+
+#[test]
+fn older_recomps_recover_the_game_by_id_and_forget_project_name_matches_once() {
+    let pc = Pc::new();
+    let files = [(exe("party"), program("v1"))];
+    let app = pc.install("v1", &files).unwrap().app_name;
+    let key = format!("sideload:{app}");
+    let mut project = recomp("v1", "game.zip", vec![]).0;
+    project.about = "A native port.".into();
+    project.console = "gc".into();
+    let library = || heronite_data::Library::load(&pc.paths).unwrap().get(&format!("sideload_{app}")).unwrap().clone();
+    assert_eq!(library().title, "Party");
+    json_store::update::<LocalMetaFile, _>(&pc.paths.local_meta(), |file| {
+        file.games[&app].recomp = None;
+        Ok(())
+    })
+    .unwrap();
+    json_store::write(&pc.paths.metadata(), &serde_json::json!({"games": {&key: {
+        "appName": &app, "runner": "sideload", "title": "Party: Recompiled",
+        "description": "Unrelated", "releaseDate": "2025", "lutrisSlug": "party-recompiled",
+        "developers": ["Mine"], "genres": ["Locked"], "platforms": ["Windows"], "publishers": ["Pinned"],
+        "fieldSources": {"description": "lutris", "releaseDate": "lutris", "developers": "manual", "genres": "lutris", "platforms": "lutris", "publishers": "launchbox"},
+        "lockedFields": ["genres"], "sourceMatches": {
+            "lutris": {"id": "party-recompiled", "matchedBy": "exactTitle"},
+            "launchbox": {"id": "123", "pinned": true}
+        }
+    }}})).unwrap();
+    let catalog = Catalog { recomps: vec![project] };
+    assert!(crate::sync_library(&pc.paths, Some(&catalog)).unwrap());
+    let g = library();
+    assert_eq!(g.title, "Party");
+    assert!(heronite_data::collection::search_score(&g, &["recompiled"]).is_some());
+    assert_eq!(g.details().description, "A native port.");
+    assert_eq!(g.release_date(), None);
+    assert_eq!(g.meta.as_ref().unwrap().recomp.as_ref().unwrap().console, "GameCube");
+    let md = g.metadata.as_ref().unwrap();
+    assert!(md.platforms.is_empty() && md.lutris_slug.is_none());
+    assert_eq!(md.developers, ["Mine"]);
+    assert_eq!(md.genres, ["Locked"]);
+    assert_eq!(md.publishers, ["Pinned"]);
+    assert_eq!(heronite_metadata::record::pinned_ids(md)["launchbox"], "123");
+    assert!(!crate::sync_library(&pc.paths, Some(&catalog)).unwrap());
+    assert!(!crate::sync_library(&pc.paths, None).unwrap());
 }

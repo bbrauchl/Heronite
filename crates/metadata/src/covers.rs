@@ -884,7 +884,9 @@ pub fn refresh_missing_local_covers(paths: &DataPaths, http: &Http) -> Result<us
         .iter()
         .filter(|g| g.art_cover.as_deref().unwrap_or("").is_empty() && g.art_square.as_deref().unwrap_or("").is_empty())
         .filter_map(|g| overlay.games.get(&g.app_name).map(|m| (g, m)))
-        .filter(|(_, m)| !store_cover_pending(m))
+        // A recomp's overlay title is a project name. Its game and console
+        // are matched in the metadata service instead.
+        .filter(|(_, m)| m.source != heronite_data::sideload::RECOMP_SOURCE && !store_cover_pending(m))
         .collect();
     if missing.is_empty() {
         return Ok(0);

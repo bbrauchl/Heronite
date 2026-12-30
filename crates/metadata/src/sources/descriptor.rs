@@ -285,6 +285,20 @@ impl SourceGame {
     /// read; `record_platforms` the platforms its metadata names (the last
     /// thing an emulated game's platform is told by).
     pub fn new(args: &MetadataApplyArgs, overlay: Option<&LocalGameMeta>, record_platforms: &[String]) -> Self {
+        if let Some(meta) = overlay.filter(|m| m.source == heronite_data::sideload::RECOMP_SOURCE) {
+            // Never search for a project name, a formatted library title or a
+            // previous automatic match. Explicit pins are applied by gather.
+            let info = meta.recomp.as_deref();
+            return Self {
+                app_name: args.app_name.clone(),
+                runner: args.runner.clone(),
+                store: Some(meta.source.clone()),
+                title: info.map(|r| r.game.clone()).unwrap_or_default(),
+                platform: info.and_then(|r| crate::platforms::by_name(&r.console)).map(|p| p.id.to_owned()),
+                language: args.language.clone(),
+                ..Default::default()
+            };
+        }
         let non_empty = |s: Option<&String>| s.filter(|s| !s.is_empty()).cloned();
         let emulated = overlay.is_some_and(|m| m.launch_kind == "emulator" || m.source == "emulator");
         let emulation = overlay.filter(|_| emulated);

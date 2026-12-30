@@ -213,6 +213,11 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    /// For upgrading library entries offline, before the first update check.
+    pub(crate) fn from_cache(app: &AppPaths) -> Self {
+        Self::merged(Source::ALL.into_iter().filter_map(|s| cached(&s.cache(app), s.cache_format()).map(|c| c.recomps)).collect())
+    }
+
     /// Puts the catalogues' lists together (in the order of [`Source::ALL`]). A project with
     /// several entries in one of them is left as it is: which is which is not known.
     fn merged(lists: Vec<Vec<Recomp>>) -> Self {

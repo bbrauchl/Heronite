@@ -193,7 +193,7 @@ impl CollectionGame {
             age_order,
             custom,
         } = input;
-        let title = display_title(&game, overrides.as_ref(), metadata.as_deref());
+        let title = display_title(&game, meta.as_deref(), overrides.as_ref(), metadata.as_deref());
         let status_raw = meta.as_deref().and_then(|m| m.completion_status_id.clone()).filter(|s| !s.is_empty());
         let via_steam = !game.is_installed && steam.as_ref().is_some_and(|s| s.installed);
         let steam_app_id = meta
@@ -458,7 +458,28 @@ impl CollectionGame {
     }
 }
 
-fn display_title(game: &GameInfo, overrides: Option<&GameOverride>, metadata: Option<&CollectionGameMetadata>) -> String {
+fn display_title(
+    game: &GameInfo,
+    meta: Option<&LocalGameMeta>,
+    overrides: Option<&GameOverride>,
+    metadata: Option<&CollectionGameMetadata>,
+) -> String {
+    if let Some(meta) = meta.filter(|m| m.source == crate::sideload::RECOMP_SOURCE) {
+        // The catalogue names the original game. A rename in the library
+        // changes the overlay title, independent of fetched provider titles.
+        if let Some(title) = overrides.and_then(|o| non_empty(o.title.as_deref())) {
+            return title.to_owned();
+        }
+        if let Some(r) = meta.recomp.as_deref() {
+            if !meta.title.is_empty() && meta.title != r.project {
+                return meta.title.clone();
+            }
+            if !r.game.is_empty() {
+                return r.game.clone();
+            }
+        }
+        return non_empty(Some(&meta.title)).unwrap_or(&game.title).to_owned();
+    }
     metadata
         .and_then(|m| m.title.as_deref())
         .map(str::trim)
@@ -736,7 +757,14 @@ fn steam_joins(
     }
     let titles: Vec<String> = games
         .iter()
-        .map(|g| display_title(g, overrides.get(&g.app_name), metadatas.get(&metadata_key(&g.runner, &g.app_name)).map(|m| &**m)))
+        .map(|g| {
+            display_title(
+                g,
+                metas.get(&g.app_name).map(AsRef::as_ref),
+                overrides.get(&g.app_name),
+                metadatas.get(&metadata_key(&g.runner, &g.app_name)).map(|m| &**m),
+            )
+        })
         .collect();
     let keys: Vec<String> = games.iter().map(|g| format!("{}_{}", g.runner, g.app_name)).collect();
     let candidates: Vec<Candidate<'_>> = games
@@ -761,7 +789,11 @@ fn steam_joins(
                 steam_entry: steam_entry_id(g, meta),
                 joinable: !browser
                     && !unlinked
-                    && meta.is_none_or(|m| m.launch_kind != "emulator" && m.launch_kind != crate::software::LAUNCH_KIND),
+                    && meta.is_none_or(|m| {
+                        m.source != crate::sideload::RECOMP_SOURCE
+                            && m.launch_kind != "emulator"
+                            && m.launch_kind != crate::software::LAUNCH_KIND
+                    }),
                 year,
             }
         })

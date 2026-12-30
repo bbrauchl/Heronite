@@ -268,7 +268,11 @@ impl MetadataService {
                     if queued.contains_key(&key) {
                         return None;
                     }
-                    let playnite_pass = needs_fill(known.get(&key), &meta.title)?;
+                    let record = known.get(&key);
+                    // A recomp upgraded from a project-name lookup still has a
+                    // record (manual fields, pins), but needs its first game lookup.
+                    let reset = meta.recomp.is_some() && record.is_some_and(|md| md.fetched_at.is_none() && record::no_match(md).is_none());
+                    let playnite_pass = if reset { false } else { needs_fill(record, &meta.title)? };
                     Some((meta.app_name, meta.runner, meta.title, meta.steam_app_id, playnite_pass))
                 })
                 .collect()

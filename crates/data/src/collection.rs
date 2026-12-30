@@ -676,7 +676,14 @@ pub fn search_score(game: &CollectionGame, tokens: &[&str]) -> Option<i32> {
     let title = crate::fuzzy::fold(&game.title);
     let store_title = crate::fuzzy::fold(&game.game.title);
     let alt = if store_title == title { "" } else { store_title.as_str() };
-    crate::fuzzy::score_entry(tokens, &crate::fuzzy::Haystack { title: &title, alt, keywords: "" })
+    // Keep both names searchable even after a manual rename.
+    let names = game
+        .meta
+        .as_ref()
+        .and_then(|m| m.recomp.as_deref())
+        .filter(|r| r.game != game.title || r.project != game.game.title)
+        .map(|r| crate::fuzzy::fold(&format!("{} {}", r.game, r.project)));
+    crate::fuzzy::score_entry(tokens, &crate::fuzzy::Haystack { title: &title, alt, keywords: names.as_deref().unwrap_or("") })
 }
 
 /// Install filter + search + facets + the "only" switches, then sort

@@ -248,3 +248,51 @@ fn bulk_job_reports_progress_skips_fetched_and_can_be_cancelled() {
     let again = svc.run_bulk_metadata(&BulkArgs::default(), &|_| {});
     assert_eq!((again.state, again.percent), (BulkState::Done, 100));
 }
+
+#[test]
+fn recomp_lookups_use_the_game_and_require_its_console_unless_pinned() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = make_root(dir.path());
+    let title = "Paper Mario: The Thousand-Year Door";
+    let server = Server::start(move |req| match req.path() {
+        "/lutris/api/games" => Resp::json(json!({"results": [{"name": title, "slug": "ttyd"}]})),
+        "/lutris/api/games/ttyd" => Resp::json(json!({
+            "name": title, "description": "The original game", "year": 2004, "platforms": ["Nintendo GameCube"]
+        })),
+        "/lutris/api/games/paper-cut" => Resp::json(json!({
+            "name": "Paper Cut", "description": "Another game", "year": 2025, "platforms": ["Windows"]
+        })),
+        _ => Resp::status(404),
+    });
+    let entry = |project: &str, console: &str| {
+        json!({
+            "appName": project, "title": project, "runner": "sideload", "source": "recomp",
+            "recomp": {"project": project, "game": title, "console": console}
+        })
+    };
+    json_store::write(
+        &paths.local_meta(),
+        &json!({"games": {
+            "Paper Cut": entry("Paper Cut", "GameCube"),
+            "TTYDRecomp": entry("TTYDRecomp", "Nintendo Switch"),
+            "unknown": {"appName": "unknown", "title": "Paper Cut", "runner": "sideload", "source": "recomp"}
+        }}),
+    )
+    .unwrap();
+    let service = MetadataService::with_endpoints(paths, server.endpoints());
+    let lookup = |project: &str| MetadataApplyArgs {
+        only_sources: Some(vec!["lutris".into()]),
+        lutris_slug: Some("paper-cut".into()),
+        ..args(project, "Paper Cut")
+    };
+    let saved = service.apply_game_metadata(&lookup("Paper Cut")).unwrap();
+    assert_eq!(saved.description.as_deref(), Some("The original game"));
+    assert_eq!(saved.release_date.as_deref(), Some("2004"));
+    let switch = service.preview_game_metadata(&lookup("TTYDRecomp")).unwrap();
+    assert!(switch.candidates.is_empty());
+    assert!(service.preview_game_metadata(&lookup("unknown")).unwrap().candidates.is_empty());
+    assert_eq!(server.count(|r| r.query("search").as_deref() == Some(title)), 2);
+    assert_eq!(server.count(|r| r.path().ends_with("paper-cut")), 0);
+    let pinned = MetadataApplyArgs { pins: Some([("lutris".into(), Some("paper-cut".into()))].into()), ..lookup("unknown") };
+    assert_eq!(service.preview_game_metadata(&pinned).unwrap().proposed.release_date.as_deref(), Some("2025"));
+}

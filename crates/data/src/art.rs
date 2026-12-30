@@ -145,18 +145,32 @@ fn steam_capsule(game: &CollectionGame) -> Option<(String, &str)> {
     steam_listed(game, "url").map(|(app, url)| (steam_library_cover(app), url))
 }
 
-/// Whether the metadata's cover was chosen by hand (typed, or its field locked).
-fn cover_by_hand(game: &CollectionGame) -> bool {
+/// Whether a metadata picture was chosen by hand (typed, or its field locked).
+fn by_hand(game: &CollectionGame, field: &str) -> bool {
     game.metadata.as_deref().is_some_and(|m| {
-        m.field_sources.get("cover").is_some_and(|s| s == "manual")
-            || m.extra.get("lockedFields").and_then(|v| v.as_array()).is_some_and(|l| l.iter().any(|f| f.as_str() == Some("cover")))
+        m.field_sources.get(field).is_some_and(|s| s == "manual")
+            || m.extra.get("lockedFields").and_then(|v| v.as_array()).is_some_and(|l| l.iter().any(|f| f.as_str() == Some(field)))
     })
 }
 
+/// A recomp's title names the project and can match an unrelated game exactly.
+/// Prefer the catalogue picture saved at install unless the player chose one.
+fn recomp_picture<'a>(game: &'a CollectionGame, field: &str) -> Option<&'a str> {
+    if game.meta.as_deref()?.source != crate::sideload::RECOMP_SOURCE {
+        return None;
+    }
+    let picture = match field {
+        "cover" | "coverSquare" => game.game.art_square.as_deref(),
+        "hero" | "coverWide" => game.game.art_cover.as_deref(),
+        _ => None,
+    };
+    present(picture).filter(|v| *v != "fallback" && !is_managed_art(v) && !by_hand(game, field))
+}
+
 /// Card / Focus cover chain (`collectionCoverSources`), in order: the cover
-/// set by hand (`art.json`), the metadata's, the store's... A cover a store
-/// extension's server gave ([`EXT_COVER_KEY`]) goes before a fetched metadata
-/// cover, never before one chosen by hand. The Steam store's portrait
+/// set by hand (`art.json`), the metadata's, the store's... A recomp catalogue
+/// cover or a store extension's cover ([`EXT_COVER_KEY`]) goes before a fetched
+/// metadata cover, never before one chosen by hand. The Steam store's portrait
 /// ([`STEAM_CAPSULE_KEY`]) replaces the plain CDN path of its app, and goes
 /// before any wide picture.
 pub fn card_cover(ctx: &ArtContext<'_>, game: &CollectionGame) -> Vec<ImageRef> {
@@ -177,8 +191,8 @@ pub fn card_cover(ctx: &ArtContext<'_>, game: &CollectionGame) -> Vec<ImageRef> 
     let store_header = game.metadata.as_deref().and_then(|m| m.extra.get("headerUrl")).and_then(|v| v.as_str());
     let metadata_cover = game.metadata.as_deref().and_then(|m| m.cover_url.as_deref());
     let store = store_cover(game);
-    let (first, second) = if cover_by_hand(game) { (metadata_cover, store) } else { (store, metadata_cover) };
-    let candidates = [game.art.as_deref().and_then(|a| a.cover_url.as_deref()), first, second]
+    let (first, second) = if by_hand(game, "cover") { (metadata_cover, store) } else { (store, metadata_cover) };
+    let candidates = [game.art.as_deref().and_then(|a| a.cover_url.as_deref()), recomp_picture(game, "cover"), first, second]
         .into_iter()
         .chain(defaults.into_iter().filter(|v| v.is_some_and(|v| !v.is_empty() && !is_managed_art(v))))
         .chain([store_header]);
@@ -212,7 +226,11 @@ pub fn stage_art(ctx: &ArtContext<'_>, game: &CollectionGame) -> Vec<ImageRef> {
     let info = &game.game;
     let mut chain = Vec::new();
 
-    let managed = [game.art.as_deref().and_then(|a| a.hero_url.as_deref()), game.metadata.as_deref().and_then(|m| m.hero_url.as_deref())];
+    let managed = [
+        game.art.as_deref().and_then(|a| a.hero_url.as_deref()),
+        recomp_picture(game, "hero"),
+        game.metadata.as_deref().and_then(|m| m.hero_url.as_deref()),
+    ];
     for value in managed.into_iter().flatten().filter(|v| !v.is_empty()) {
         if let Some(item) = ctx.resolve(value) {
             push_unique(&mut chain, item);
@@ -280,10 +298,9 @@ pub fn has_stage_art(ctx: &ArtContext<'_>, game: &CollectionGame) -> bool {
     false
 }
 
-/// Fast check equivalent to `!family_art(ctx, game, family).is_empty()`.
-pub fn has_family_art(ctx: &ArtContext<'_>, game: &CollectionGame, family: CoverFamily) -> bool {
+fn family_sources(game: &CollectionGame, family: CoverFamily) -> [Option<&str>; 2] {
     let (custom, fetched) = match family {
-        CoverFamily::Tall => return false,
+        CoverFamily::Tall => return [None, None],
         CoverFamily::Square => (
             game.art.as_deref().and_then(|a| a.cover_square_url.as_deref()),
             game.metadata.as_deref().and_then(|m| m.cover_square_url.as_deref()),
@@ -293,7 +310,13 @@ pub fn has_family_art(ctx: &ArtContext<'_>, game: &CollectionGame, family: Cover
             game.metadata.as_deref().and_then(|m| m.cover_wide_url.as_deref()),
         ),
     };
-    for value in [custom, fetched].into_iter().flatten().filter(|v| !v.is_empty()) {
+    // Without a chosen picture, let pick_family crop the catalogue cover or hero.
+    [custom, fetched.filter(|_| recomp_picture(game, family.field()).is_none())]
+}
+
+/// Fast check equivalent to `!family_art(ctx, game, family).is_empty()`.
+pub fn has_family_art(ctx: &ArtContext<'_>, game: &CollectionGame, family: CoverFamily) -> bool {
+    for value in family_sources(game, family).into_iter().flatten().filter(|v| !v.is_empty()) {
         if value == "fallback" {
             continue;
         }
@@ -322,19 +345,8 @@ impl CoverOrigin {
 /// The game's own pictures of `family`: the one set by hand (`art.json`),
 /// then the fetched one (`metadata.json`); missing local files left out.
 pub fn family_art(ctx: &ArtContext<'_>, game: &CollectionGame, family: CoverFamily) -> Vec<ImageRef> {
-    let (custom, fetched) = match family {
-        CoverFamily::Tall => return Vec::new(),
-        CoverFamily::Square => (
-            game.art.as_deref().and_then(|a| a.cover_square_url.as_deref()),
-            game.metadata.as_deref().and_then(|m| m.cover_square_url.as_deref()),
-        ),
-        CoverFamily::Wide => (
-            game.art.as_deref().and_then(|a| a.cover_wide_url.as_deref()),
-            game.metadata.as_deref().and_then(|m| m.cover_wide_url.as_deref()),
-        ),
-    };
     let mut chain = Vec::new();
-    for value in [custom, fetched].into_iter().flatten().filter(|v| !v.is_empty()) {
+    for value in family_sources(game, family).into_iter().flatten().filter(|v| !v.is_empty()) {
         let item = if ArtContext::is_local(value) { ctx.resolve(value) } else { Some(format_remote(value, &game.runner)) };
         if let Some(item) = item.filter(|i| *i != ImageRef::Fallback) {
             push_unique(&mut chain, item);
@@ -492,6 +504,66 @@ mod tests {
         // The game's square art is another one (the user's): the store's file is not promoted.
         let other = game(false, "https://example.org/mine.png", Some("igdb"), false);
         assert_eq!(first_two(&other), [igdb, ImageRef::Url("https://example.org/mine.png".into())]);
+    }
+
+    #[test]
+    fn recomp_catalogue_art_wins_over_an_unrelated_title_match() {
+        let (_d, paths) = setup();
+        let ctx = ArtContext::new(&paths, None);
+        let game = |source: &str, catalogue: bool| {
+            game_with("Paper Cut", "sideload", |info, _, metadata, meta, _| {
+                meta.source = source.into();
+                if catalogue {
+                    info.art_square = Some("https://catalogue/ttyd.jpg".into());
+                    info.art_cover = Some("https://catalogue/hero.jpg".into());
+                }
+                metadata.field_sources.insert("cover".into(), "lutris".into());
+                metadata.cover_url = Some("https://lutris/paper-cut.jpg".into());
+                metadata.hero_url = Some("https://lutris/hero.jpg".into());
+                metadata.cover_square_url = Some("https://other/square.jpg".into());
+                metadata.cover_wide_url = Some("https://other/wide.jpg".into());
+            })
+        };
+        let g = game(crate::sideload::RECOMP_SOURCE, true);
+        let cover = ImageRef::Url("https://catalogue/ttyd.jpg".into());
+        let hero = ImageRef::Url("https://catalogue/hero.jpg".into());
+        assert_eq!(card_cover(&ctx, &g)[0], cover);
+        assert_eq!(stage_art(&ctx, &g)[0], hero);
+        assert_eq!(family_cover(&ctx, &g, CoverFamily::Square).chain[0], cover);
+        assert_eq!(family_cover(&ctx, &g, CoverFamily::Wide).chain[0], hero);
+        for family in CoverFamily::EXTRA {
+            assert!(!has_family_art(&ctx, &g, family));
+        }
+        for g in [game(crate::sideload::RECOMP_SOURCE, false), game("sideload", true)] {
+            assert_eq!(card_cover(&ctx, &g)[0], ImageRef::Url("https://lutris/paper-cut.jpg".into()));
+            assert_eq!(stage_art(&ctx, &g)[0], ImageRef::Url("https://lutris/hero.jpg".into()));
+            for family in CoverFamily::EXTRA {
+                assert!(has_family_art(&ctx, &g, family));
+            }
+        }
+    }
+
+    #[test]
+    fn recomp_catalogue_art_respects_the_players_choices() {
+        let (_d, paths) = setup();
+        let ctx = ArtContext::new(&paths, None);
+        let g = game_with("Paper Cut", "sideload", |info, art, metadata, meta, _| {
+            meta.source = crate::sideload::RECOMP_SOURCE.into();
+            info.art_square = Some("https://catalogue/ttyd.jpg".into());
+            info.art_cover = Some("https://catalogue/hero.jpg".into());
+            metadata.cover_url = Some("https://mine/cover.jpg".into());
+            metadata.field_sources.insert("cover".into(), "manual".into());
+            metadata.hero_url = Some("https://mine/hero.jpg".into());
+            metadata.cover_wide_url = Some("https://mine/wide.jpg".into());
+            metadata.extra.insert("lockedFields".into(), serde_json::json!(["hero", "coverWide"]));
+            art.cover_square_url = Some("https://mine/square.jpg".into());
+        });
+        assert_eq!(card_cover(&ctx, &g)[0], ImageRef::Url("https://mine/cover.jpg".into()));
+        assert_eq!(stage_art(&ctx, &g)[0], ImageRef::Url("https://mine/hero.jpg".into()));
+        for family in CoverFamily::EXTRA {
+            assert!(has_family_art(&ctx, &g, family));
+            assert_eq!(family_cover(&ctx, &g, family).chain[0], ImageRef::Url(format!("https://mine/{}.jpg", family.id())));
+        }
     }
 
     #[test]

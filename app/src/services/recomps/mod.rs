@@ -283,8 +283,12 @@ impl Recomps {
             let read = cx.background_spawn(async move {
                 let loaded = catalog::load(&SystemNet, &app, max_age);
                 let followed = heronite_recomp::import::follow(&paths, &loaded.catalog);
+                let changed = heronite_recomp::sync_library(&paths, Some(&loaded.catalog)).unwrap_or_else(|e| {
+                    log::warn!("recomps: refreshing library details: {e:#}");
+                    false
+                });
                 let found = if shown { heronite_recomp::import::found(&paths, &Places::here(), &loaded.catalog) } else { vec![] };
-                (loaded, installed::list(&paths), found, followed)
+                (loaded, installed::list(&paths), found, followed || changed)
             });
             let (loaded, installed, found, followed) = read.await;
             this.update(cx, |this, cx| {

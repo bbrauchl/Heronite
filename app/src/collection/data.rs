@@ -220,6 +220,13 @@ pub(super) fn focus_vm(lib: &Library, wiki: &WikiCache, g: &CollectionGame, play
         facet,
     };
 
+    if let Some(r) = g.meta.as_ref().and_then(|m| m.recomp.as_deref()) {
+        for (field, value) in [(DetailField::Project, &r.project), (DetailField::Console, &r.console)] {
+            if !value.is_empty() {
+                rows.push(DetailRow { field, label: field.label().into(), value: text(value), split: false });
+            }
+        }
+    }
     if !d.developers.is_empty() {
         rows.push(DetailRow {
             field: DetailField::Developer,

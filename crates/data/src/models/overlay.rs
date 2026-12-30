@@ -28,6 +28,17 @@ pub struct LocalGameRom {
     pub extra: Extra,
 }
 
+/// The project is what we launch. Only the game and its original console identify
+/// the release a metadata provider should look up.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecompInfo {
+    pub project: String,
+    pub game: String,
+    pub console: String,
+    pub about: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalGameMeta {
@@ -40,6 +51,8 @@ pub struct LocalGameMeta {
     /// 'steam' | 'epic' | 'gog' | 'amazon' | 'xbox' | 'emulator' | 'manual' | 'other'
     #[serde(default)]
     pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recomp: Option<Box<RecompInfo>>,
     #[serde(default)]
     pub launch_kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]

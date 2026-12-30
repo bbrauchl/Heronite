@@ -148,6 +148,8 @@ pub(super) enum DetailValue {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DetailField {
+    Project,
+    Console,
     Developer,
     Publisher,
     Series,
@@ -173,7 +175,9 @@ pub(super) enum DetailField {
 
 impl DetailField {
     /// In the order Details shows them.
-    pub const ALL: [DetailField; 15] = [
+    pub const ALL: [DetailField; 17] = [
+        Self::Project,
+        Self::Console,
         Self::Developer,
         Self::Publisher,
         Self::Series,
@@ -193,6 +197,8 @@ impl DetailField {
 
     pub fn key(self) -> &'static str {
         match self {
+            Self::Project => "recompProject",
+            Self::Console => "recompConsole",
             Self::Developer => "developer",
             Self::Publisher => "publisher",
             Self::Series => "series",
@@ -217,6 +223,8 @@ impl DetailField {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Project => tr!("Project"),
+            Self::Console => tr!("Console"),
             Self::Developer => tr!("Developer"),
             Self::Publisher => tr!("Publisher"),
             Self::Series => tr!("Series"),

@@ -97,6 +97,8 @@ fn the_recomps_of_both_launchers_are_found_and_come_in_with_their_play_time() {
 
     let library = Library::load_with(&l.pc.paths, true).unwrap();
     let game = |i: &Installed| library.get(&i.game_key()).unwrap();
+    assert_eq!(game(party).title, "Party");
+    assert_eq!(game(boat).title, "Boat", "use the project name if the game is unknown");
     assert_eq!((game(party).playtime_minutes, game(party).sessions.as_ref().unwrap().len()), (90, 2));
     assert_eq!(game(party).first_played.as_deref(), Some("2026-09-21T14:13:20.000Z"));
     assert_eq!((game(boat).playtime_minutes, game(boat).last_played.as_deref()), (0, Some("2026-09-21T14:13:20.000Z")));

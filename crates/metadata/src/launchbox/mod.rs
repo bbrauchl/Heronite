@@ -257,7 +257,7 @@ fn answer<T>(found: Option<Result<Option<T>>>, what: &str) -> Lookup<T> {
 }
 
 fn platform_names(game: &SourceGame) -> Vec<&'static str> {
-    if !game.emulated {
+    if !game.emulated && game.store.as_deref() != Some(heronite_data::sideload::RECOMP_SOURCE) {
         return LAUNCHBOX_PC.to_vec();
     }
     game.platform.as_deref().and_then(platforms::by_id).map(|p| p.names_in(Database::LaunchBox).to_vec()).unwrap_or_default()

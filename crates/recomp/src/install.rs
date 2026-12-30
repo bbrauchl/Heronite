@@ -4,9 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
-use heronite_data::models::LocalMetaFile;
-use heronite_data::sideload::{self, SideloadPlatform, SideloadSpec, RECOMP_SOURCE};
-use heronite_data::{json_store, DataPaths};
+use heronite_data::sideload::{self, SideloadPlatform, SideloadSpec};
+use heronite_data::DataPaths;
 use heronite_emulation::install::download::{place, takes, Placing};
 use heronite_emulation::install::{is_build_folder, remove_build, InstallError, Progress};
 use heronite_i18n::tr;
@@ -144,6 +143,7 @@ pub(crate) fn add_to_library(paths: &DataPaths, recomp: &Recomp, before: Option<
             if !picked {
                 sideload::set_program(paths, &before.app_name, &program, platform(record.os))?;
             }
+            crate::library::save_info(paths, &before.app_name, recomp)?;
             return Ok(false);
         }
     }
@@ -164,12 +164,7 @@ pub(crate) fn add_to_library(paths: &DataPaths, recomp: &Recomp, before: Option<
         command: String::new(),
     };
     sideload::save_game(paths, &spec)?;
-    json_store::update::<LocalMetaFile, _>(&paths.local_meta(), |file| {
-        if let Some(meta) = file.games.get_mut(&spec.app_name) {
-            meta.source = RECOMP_SOURCE.into();
-        }
-        Ok(())
-    })?;
+    crate::library::save_info(paths, &spec.app_name, recomp)?;
     record.app_name = spec.app_name;
     Ok(true)
 }

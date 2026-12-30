@@ -12,6 +12,7 @@ heronite-i18n = { path = "../i18n" }
 # Play time and sessions of the recomps another launcher installed.
 heronite-import = { path = "../import" }
 heronite-launch = { path = "../launch" }
+heronite-metadata = { path = "../metadata" }
 heronite-platform = { path = "../platform" }
 anyhow.workspace = true
 chrono.workspace = true
