@@ -94,7 +94,6 @@ pub(crate) fn planner<'a>(
     known: Option<&crate::games::KnownGame>,
     loose: loose::Layout,
     enabled: &'a [crate::layers::Layer<'a>],
-    force_directory: bool,
 ) -> impl crate::deployment::Planner + 'a {
-    paks::Setup { loose, layout: known.and_then(|g| g.paks), enabled, force_directory }
+    paks::Setup { loose, layout: known.and_then(|g| g.paks), enabled }
 }

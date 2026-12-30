@@ -4,7 +4,7 @@ use heronite_i18n::tr;
 
 use super::{format, placement::selectable_game_path, Confirm, ModsPanel, View};
 use crate::theme;
-use crate::ui::controls::{button, button_sm, button_sm_enabled, caption, toggle_row, ButtonKind};
+use crate::ui::controls::{button, button_sm, button_sm_enabled, caption, ButtonKind};
 use crate::ui::fields::{self, input_box, input_box_with, labeled, panel};
 
 impl ModsPanel {
@@ -184,17 +184,6 @@ impl ModsPanel {
             .child(caption(tr!("Where mods go")))
             .child(game_dir)
             .child(place)
-            .children(v.g.info.profile.supports_pak_directory().then(|| {
-                let force = v.g.list.force_pak_mods;
-                panel().child(toggle_row(
-                    "mods-force-pak-mods",
-                    tr!("Force pak_mods"),
-                    Some(tr!("Use REFramework’s separate folder for mod PAKs even when support is unconfirmed. Leave off for automatic placement. Older loaders may ignore this folder or load mods out of order.")),
-                    force,
-                ).on_click(cx.listener(move |this, _, _, cx| {
-                    this.service.update(cx, |s, cx| s.set_force_pak_mods(&this.key, !force, cx));
-                })))
-            }))
             .child(caption(tr!("Storage")))
             .child(storage)
             .child(caption(tr!("Start over")))

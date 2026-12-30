@@ -521,6 +521,7 @@ garbage";
         let dirs = ModsRoot::at(t.path().join("mods")).game("g");
         let game = t.path().join("game");
         put(game.join("dinput8.dll"), crate::fluffy::paks::DIRECTORY_LOADER);
+        put(game.join("re2_fw_config.txt"), "IntegrityCheckBypass_LoadPakDirectory=true");
         put(dirs.overwrite().join("pak_mods/x0002-reserved.pak"), "reserved");
         let mut list = crate::ModList::new("g", "Monster Hunter Wilds");
         for id in ["first", "disabled", "last"] {
@@ -531,7 +532,7 @@ garbage";
         let project = |list: &crate::ModList, backend| {
             let enabled = crate::layers::enabled_layers(list);
             let roots: Vec<_> = enabled.iter().map(|l| l.path(&dirs)).collect();
-            let planner = crate::providers::planner(crate::games::find(Some("2246340"), ""), Default::default(), &enabled, false);
+            let planner = crate::providers::planner(crate::games::find(Some("2246340"), ""), Default::default(), &enabled);
             prepare_layers(&dirs, &game, &roots, &planner, backend).unwrap()
         };
         let (tree, count) = project(&list, DeploymentBackend::FuseOverlayfs);

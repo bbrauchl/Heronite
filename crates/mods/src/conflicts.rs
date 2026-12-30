@@ -189,7 +189,7 @@ pub fn compute_for(
     let mut numbered = Vec::new();
     let roots: Vec<_> = layers.iter().map(|layer| layer.path(dirs)).collect();
     use crate::deployment::Planner;
-    let planner = crate::providers::planner(known, layout, &layers, list.force_pak_mods);
+    let planner = crate::providers::planner(known, layout, &layers);
     let projection = game_dir.map(|dir| planner.resolve(dir, &roots, &dirs.overwrite())).transpose();
     // Without a game directory we can still preview store-specific loose paths.
     let fallback = if matches!(&projection, Ok(Some(_))) { loose::Layout::Original } else { layout };
@@ -246,8 +246,7 @@ pub fn compute_for(
             }
         }
     }
-    let forced = list.force_pak_mods && known.and_then(|g| g.paks).is_some_and(|p| p.directory);
-    let mut scan = archives::scan(&layers, dirs, game_dir, forced, numbered, &owners);
+    let mut scan = archives::scan(&layers, dirs, game_dir, numbered, &owners);
     if let Err(error) = projection {
         scan.warnings.push(error);
     }

@@ -467,10 +467,6 @@ pub struct Profile {
 }
 
 impl Profile {
-    pub fn supports_pak_directory(&self) -> bool {
-        self.paks.is_some_and(|p| p.directory)
-    }
-
     /// `known` from [`find`]; a game linked to a Thunderstore community and
     /// not in the table is a BepInEx game.
     pub fn of(links: &GameLinks, known: Option<&'static KnownGame>) -> Profile {

@@ -69,8 +69,8 @@ fn mixed_pak_and_loose_precedence_is_not_inferred_from_layer_order() {
 }
 
 #[test]
-fn forced_directory_checks_the_effective_config_and_game_version_without_writing() {
-    let (t, dirs, mut list) = setup(&[("armor", true, &[])]);
+fn automatic_placement_still_checks_game_version_without_writing() {
+    let (t, dirs, list) = setup(&[("armor", true, &[])]);
     let game = t.path().join("game");
     fs::create_dir(&game).unwrap();
     let check = |list: &ModList, id| {
@@ -82,20 +82,10 @@ fn forced_directory_checks_the_effective_config_and_game_version_without_writing
     let issues = check(&list, wilds);
     assert_eq!(issues.len(), 1);
     assert!(issues[0].contains("armor.pak"));
-    list.force_pak_mods = true;
-    assert_eq!(check(&list, wilds).len(), 2);
     assert!(check(&list, "582010").is_empty());
     fs::write(dirs.mod_dir("armor").join("armor.pak"), sample(4, &[42])).unwrap();
     assert!(check(&list, "1446780").is_empty());
-    fs::write(game.join("dinput8.dll"), "loader").unwrap();
-    fs::write(game.join("re2_fw_config.txt"), "IntegrityCheckBypass_LoadPakDirectory=false").unwrap();
-    assert_eq!(check(&list, wilds).len(), 1);
-    fs::create_dir_all(dirs.overwrite()).unwrap();
-    fs::write(dirs.overwrite().join("re2_fw_config.txt"), "IntegrityCheckBypass_LoadPakDirectory=true").unwrap();
-    assert_eq!(check(&list, wilds).len(), 1);
-    fs::write(game.join("dinput8.dll"), crate::fluffy::paks::DIRECTORY_LOADER).unwrap();
     assert!(check(&list, wilds).is_empty());
-    assert_eq!(fs::read_to_string(game.join("re2_fw_config.txt")).unwrap(), "IntegrityCheckBypass_LoadPakDirectory=false");
     assert_eq!(fs::read(game.join("re_chunk_000.pak")).unwrap(), sample(4, &[42]));
 }
 

@@ -231,7 +231,7 @@ mod tests {
             assert!(!conflicts::compute(&dirs, &list).per_mod["native"].fully_overridden);
             let enabled = crate::layers::enabled_layers(&list);
             let paths: Vec<_> = enabled.iter().map(|layer| layer.path(&dirs)).collect();
-            let setup = paks::Setup { layout: known.unwrap().paks, loose, enabled: &enabled, force_directory: false };
+            let setup = paks::Setup { layout: known.unwrap().paks, loose, enabled: &enabled };
             let check = || {
                 assert_eq!(fs::read(game.join(target)).unwrap(), b"converted");
                 assert!(!game.join(source).exists());
@@ -285,7 +285,6 @@ mod tests {
         let dirs = ModsRoot::at(temp.path().join("mods")).game("wilds");
         let mut list = ModList::new("wilds", "Monster Hunter Wilds");
         list.mods.extend([entry("pak"), entry("armor"), entry("loader")]);
-        list.force_pak_mods = true;
         let check = |list: &ModList, id| {
             conflicts::compute_for(&dirs, list, games::find(Some(id), ""), Layout::Original, Some(&game)).loader_warning
         };

@@ -3,12 +3,12 @@
 //! the position of the loose layer, determines their priority.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use heronite_i18n::{tr, trn};
 
 use super::FileOwners;
-use crate::fluffy::{loose, pak_index, paks};
+use crate::fluffy::{loose, pak_index};
 use crate::layers::Layer;
 use crate::paths::GameDirs;
 
@@ -26,22 +26,12 @@ pub(super) fn scan(
     layers: &[Layer<'_>],
     dirs: &GameDirs,
     game: Option<&Path>,
-    forced: bool,
     mut sources: Vec<(usize, String)>,
     loose_files: &HashMap<String, FileOwners>,
 ) -> Scan {
     let mut scan = Scan::default();
     if sources.is_empty() {
         return scan;
-    }
-    if let Some(game) = game.filter(|_| forced) {
-        let paths: Vec<_> = layers.iter().map(|l| l.path(dirs)).chain([dirs.overwrite()]).collect();
-        let roots: Vec<_> = std::iter::once(game).chain(paths.iter().map(PathBuf::as_path)).collect();
-        if loose::visible(&roots, "dinput8.dll").is_none() {
-            scan.warnings.push(tr!("Force pak_mods is on, but REFramework was not detected. Install a compatible loader or turn off Force pak_mods in the Game tab.").into());
-        } else if paks::directory_enabled(&roots) != Ok(true) {
-            scan.warnings.push(tr!("Force pak_mods is on, but REFramework’s PAK directory loading is off or unreadable. Check the Alternate PAK Folder setting or turn off Force pak_mods in the Game tab.").into());
-        }
     }
     let game_version = game.and_then(pak_index::game_version);
     let mut budget = pak_index::MAX_ENTRIES;

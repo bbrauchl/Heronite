@@ -48,13 +48,13 @@ fn pak_files(root: &Path) -> Vec<String> {
     files
 }
 
-pub(crate) fn directory_enabled(roots: &[&Path]) -> Result<bool, String> {
+fn directory_enabled(roots: &[&Path]) -> Result<bool, String> {
     let Some(loader) = loose::visible(roots, "dinput8.dll") else { return Ok(false) };
-    if loose::setting(roots, "IntegrityCheckBypass_LoadPakDirectory")? == Some(false) {
+    if loose::setting(roots, "IntegrityCheckBypass_LoadPakDirectory")? != Some(true) {
         return Ok(false);
     }
-    // The directory setting defaults to on in compatible releases. Check the
-    // active DLL because other proxies and older builds may share its name.
+    // Fluffy uses root patches until the setting is explicitly enabled.
+    // A stale config alone cannot establish that the visible proxy supports it.
     Ok(supports_directory(&loader))
 }
 
@@ -104,7 +104,6 @@ pub(crate) use crate::deployment::Renames;
 pub(crate) struct Setup<'a> {
     pub loose: loose::Layout,
     pub layout: Option<PakLayout>,
-    pub force_directory: bool,
     pub enabled: &'a [Layer<'a>],
 }
 
@@ -145,7 +144,7 @@ impl Setup<'_> {
         }
 
         let roots: Vec<_> = std::iter::once(game).chain(layers.iter().map(PathBuf::as_path)).chain([overwrite]).collect();
-        let directory = layout.directory && (self.force_directory || directory_enabled(&roots)?);
+        let directory = layout.directory && directory_enabled(&roots)?;
         existing.extend(pak_files(game));
         existing.extend(pak_files(overwrite));
         for path in &mut existing {
@@ -218,6 +217,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         put(game.join("re_chunk_000.pak"), "base");
         put(dirs.mod_dir("loader").join("dinput8.dll"), DIRECTORY_LOADER);
+        put(dirs.mod_dir("loader").join("re2_fw_config.txt"), "IntegrityCheckBypass_LoadPakDirectory=true");
         list.mods.push(entry("loader"));
 
         let src = temp.path().join("bundle");
@@ -251,7 +251,7 @@ mod tests {
         let deploy = |list: &ModList| {
             let enabled = crate::layers::enabled_layers(list);
             let paths: Vec<_> = enabled.iter().map(|l| l.path(&dirs)).collect();
-            let setup = crate::providers::planner(known, Default::default(), &enabled, list.force_pak_mods);
+            let setup = crate::providers::planner(known, Default::default(), &enabled);
             journal_deploy::deploy_planned(&dirs, &game, &paths, &setup).unwrap()
         };
         let deployed = deploy(&list);
@@ -339,7 +339,7 @@ mod tests {
         let mut list = ModList::new("wilds", "Monster Hunter Wilds");
         list.mods.extend([entry("a"), entry("b")]);
         let enabled = crate::layers::enabled_layers(&list);
-        let setup = crate::providers::planner(games::find(Some("2246340"), ""), Default::default(), &enabled, false);
+        let setup = crate::providers::planner(games::find(Some("2246340"), ""), Default::default(), &enabled);
         let deploy = || journal_deploy::deploy_planned(&dirs, &game, &layers, &setup).unwrap();
         let patch = |n| format!("{SUB_PATCH}{n:03}.pak");
         let check = |folder: &Path, start: usize| {
@@ -383,6 +383,7 @@ mod tests {
         let overwrite = t.path().join("overwrite");
         let layers = [t.path().join("mod")];
         put(game.join("dinput8.dll"), DIRECTORY_LOADER);
+        put(game.join("re2_fw_config.txt"), "IntegrityCheckBypass_LoadPakDirectory=true");
         put(game.join(format!("{SUB_PATCH}015.pak")), "game");
         put(game.join("pak_mods/fixed.pak"), "manual");
         put(layers[0].join("pak_mods/nested/keep.pak"), "authored");
@@ -414,7 +415,7 @@ mod tests {
             let mut list = ModList::new(id, "Edited title");
             let profile = games::Profile::of(&list.links, games::find(Some(id), ""));
             let directory = matches!(id, "2852190" | "2638890");
-            assert_eq!(profile.supports_pak_directory(), directory, "{id}");
+            assert_eq!(profile.paks.is_some_and(|p| p.directory), directory, "{id}");
             let ctx = install::InstallCtx { dirs: &dirs, game_dir: Some(&game), profile: &profile };
             let src = temp.path().join("package");
             put(src.join("modinfo.ini"), "Name=Test");
@@ -452,6 +453,7 @@ mod tests {
         let enabled = crate::layers::enabled_layers(&list);
         put(layers[0].join("foo.pak"), "mod");
         put(game.join("dinput8.dll"), DIRECTORY_LOADER);
+        put(game.join("re2_fw_config.txt"), "IntegrityCheckBypass_LoadPakDirectory=true");
         let target = |patch, directory| {
             let layout = Some(PakLayout { patch, directory });
             let setup = Setup { layout, enabled: &enabled, ..Default::default() };
@@ -467,38 +469,33 @@ mod tests {
     }
 
     #[test]
-    fn force_directory_is_per_game_and_never_edits_the_loader_settings() {
+    fn legacy_override_is_ignored_and_missing_settings_fall_back_to_root_patches() {
         let temp = tempfile::tempdir().unwrap();
-        let root = ModsRoot::at(temp.path().join("mods"));
-        let dirs = root.game("wilds");
+        let dirs = ModsRoot::at(temp.path().join("mods")).game("wilds");
         let game = temp.path().join("game");
         let config = game.join("re2_fw_config.txt");
-        let disabled = "IntegrityCheckBypass_LoadPakDirectory=false";
-        put(config.clone(), disabled);
         put(dirs.mod_dir("mod").join("cape.pak"), "cape");
-        let mut list: ModList = serde_json::from_str(r#"{"gameKey":"wilds"}"#).unwrap();
-        assert!(!list.force_pak_mods);
+        put(dirs.list_file(), r#"{"gameKey":"wilds","forcePakMods":true}"#);
+        let mut list = crate::store::load(&dirs);
+        assert_eq!(list.game_key, "wilds");
         list.mods.push(entry("mod"));
-        list.force_pak_mods = true;
         crate::store::save(&dirs, &list).unwrap();
-        assert!(!crate::store::load(&root.game("other")).force_pak_mods);
-        let target = |id| {
-            let list = crate::store::load(&dirs);
-            let enabled = crate::layers::enabled_layers(&list);
-            let layout = games::find(Some(id), "").and_then(|g| g.paks);
-            let setup = Setup { loose: Default::default(), layout, enabled: &enabled, force_directory: list.force_pak_mods };
-            setup.plan(&game, &[dirs.mod_dir("mod")], &dirs.overwrite()).unwrap()[&0]["cape.pak"].clone()
-        };
-        assert_eq!(target("2246340"), "pak_mods/x0000-cape.pak");
-        put(game.join("dinput8.dll"), "proxy");
-        assert_eq!(target("2246340"), "pak_mods/x0000-cape.pak");
+        assert!(!fs::read_to_string(dirs.list_file()).unwrap().contains("forcePakMods"));
+        let enabled = crate::layers::enabled_layers(&list);
+        let layout = games::find(Some("2246340"), "").unwrap().paks;
+        let setup = Setup { layout, enabled: &enabled, ..Default::default() };
+        let target = || setup.plan(&game, &[dirs.mod_dir("mod")], &dirs.overwrite()).unwrap()[&0]["cape.pak"].clone();
+        let root_patch = format!("{SUB_PATCH}001.pak");
         put(game.join("dinput8.dll"), DIRECTORY_LOADER);
-        assert_eq!(target("2246340"), "pak_mods/x0000-cape.pak");
-        assert_eq!(target("1446780"), format!("{PATCH}001.pak"));
-        list.force_pak_mods = false;
-        crate::store::save(&dirs, &list).unwrap();
-        assert_eq!(target("2246340"), format!("{SUB_PATCH}001.pak"));
-        assert_eq!(fs::read_to_string(config).unwrap(), disabled);
+        assert_eq!(target(), root_patch);
+        assert!(!config.exists());
+        for contents in ["LooseFileLoader_Enabled=true", "IntegrityCheckBypass_LoadPakDirectory=false"] {
+            put(config.clone(), contents);
+            assert_eq!(target(), root_patch);
+            assert_eq!(fs::read_to_string(&config).unwrap(), contents);
+        }
+        put(config, "IntegrityCheckBypass_LoadPakDirectory=true");
+        assert_eq!(target(), "pak_mods/x0000-cape.pak");
     }
 
     #[test]
@@ -520,7 +517,7 @@ mod tests {
         let enabled = crate::layers::enabled_layers(&list);
         let plan = |id| {
             let layout = games::find(Some(id), "").and_then(|g| g.paks);
-            Setup { loose: Default::default(), layout, enabled: &enabled, force_directory: false }.plan(&game, &layers, &overwrite).unwrap()
+            Setup { loose: Default::default(), layout, enabled: &enabled }.plan(&game, &layers, &overwrite).unwrap()
         };
         assert_eq!(plan("2246340")[&1]["foo.pak"], format!("{SUB_PATCH}016.pak"));
         put(game.join("DINPUT8.DLL"), DIRECTORY_LOADER);

@@ -159,10 +159,6 @@ impl ModsService {
         self.edit_list(game_key, true, |list| std::mem::replace(&mut list.deployment_backend, backend) != backend, cx);
     }
 
-    pub(crate) fn set_force_pak_mods(&mut self, game_key: &str, on: bool, cx: &mut Context<Self>) {
-        self.edit_list(game_key, false, |list| std::mem::replace(&mut list.force_pak_mods, on) != on, cx);
-    }
-
     pub(super) fn edit_active(&mut self, game_key: &str, on: bool, cx: &mut Context<Self>) {
         let written = self.games.get(game_key).map(|g| g.overwrite).unwrap_or_default();
         let changed = self.edit_list(

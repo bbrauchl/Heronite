@@ -80,13 +80,15 @@ PAK when assigning the new number. REFramework builds that read files in
 directory listing order may load PAKs in a different order than their names
 suggest.
 
-The Fluffy provider checks the effective loader and its settings, including
-active layers and persistent game writes. If the active `dinput8.dll` lacks
-the directory setting or directory loading is disabled, Heronite uses
-numbered patches at the game root. For example, Wilds sub-patch 015 is
-followed by `re_chunk_000.pak.sub_000.pak.patch_016.pak`. Heronite creates
-no dummy patches. **Force pak_mods** overrides placement on compatible
-games without changing REFramework's settings.
+The Fluffy provider chooses placement automatically on every launch. It
+uses `pak_mods/` only when the game supports it, the active `dinput8.dll`
+supports directory loading and `IntegrityCheckBypass_LoadPakDirectory` is
+enabled in `re2_fw_config.txt`. The lookup includes active layers and
+persistent game writes. With an older or missing loader, a missing setting
+or directory loading turned off, Heronite uses numbered patches at the
+game root. For example, Wilds sub-patch 015 is followed by
+`re_chunk_000.pak.sub_000.pak.patch_016.pak`. Heronite creates no dummy
+patches and leaves REFramework's settings untouched.
 
 PAK conflicts use shared asset IDs.
 The details show the competing archives when asset paths are unavailable.
