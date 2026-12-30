@@ -448,8 +448,9 @@ impl CollectionView {
                     .flex_col()
                     .child(div().truncate().text_size(u(15.)).font_weight(theme::W_BOLD).text_color(kit::strong()).child(g.title.clone()))
                     .children(
-                        last.as_deref()
-                            .and_then(played_ago)
+                        g.project_label()
+                            .map(str::to_owned)
+                            .or_else(|| last.as_deref().and_then(played_ago))
                             .map(|ago| div().truncate().text_size(u(12.)).text_color(theme::text_muted()).child(ago)),
                     )
             }))

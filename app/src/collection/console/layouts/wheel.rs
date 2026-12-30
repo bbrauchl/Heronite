@@ -259,6 +259,8 @@ impl CollectionView {
         let pill = kit::row_base(focused).h(u(ROW_H)).gap(u(14.)).child(what).children(copies).child(
             div()
                 .flex_none()
+                .max_w(u(list_w * 0.45))
+                .truncate()
                 .text_size(u(12.))
                 .text_color(if focused {
                     if kit::light() {

@@ -2,7 +2,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use heronite_data::cover_family::CoverFamily;
 use heronite_i18n::{tr, trn};
-use heronite_images::ImageRef;
 use heronite_metadata::picture_size::resolution_label;
 
 use super::slots::{Look, Slot};
@@ -15,7 +14,6 @@ use crate::console::motion::Goal;
 use crate::console::pointer::{self, Clickable};
 use crate::console::{hint, Btn, Hint, Layer, Pad, PadTarget};
 use crate::dialogs::art_images::{first_address, logo_picture, picture, whole_picture};
-use crate::dialogs::metadata_update::words::source_name;
 use crate::dialogs::DialogEvent;
 use crate::icons::Icon;
 use crate::pages::settings::metadata_labels as labels;
@@ -133,7 +131,7 @@ impl CoversDialog {
             let mark = |row: Row, on: bool| if on { row.icon(Icon::Check) } else { row };
             rows.push(mark(Row::action("src-all", tr!("All sources")).desc(pictures(total)), shown.is_none()));
             for (id, n) in counts {
-                let row = Row::action(SharedString::from(format!("src:{id}")), source_name(&self.service, id)).desc(pictures(n));
+                let row = Row::action(SharedString::from(format!("src:{id}")), self.picture_source(id)).desc(pictures(n));
                 rows.push(mark(row, shown == Some(id)));
             }
         }
@@ -203,7 +201,7 @@ impl CoversDialog {
         let Some((source, region, image)) = self.found().get(index).map(|f| (f.source, f.region.to_owned(), f.image.clone())) else {
             return div();
         };
-        let chain = vec![ImageRef::Url(image.thumb_url.clone())];
+        let chain = vec![Self::thumbnail(source, &image.thumb_url)];
         let thumb = if self.slot == Slot::Logo {
             let src = self
                 .images
@@ -215,7 +213,7 @@ impl CoversDialog {
             let src = self.images.update(cx, |im, _| im.get_whole(&key, chain, f32::from(u(w)), f32::from(u(h))));
             whole_picture(src).w(u(w)).h(u(h)).rounded(u(8.))
         };
-        let name = source_name(&self.service, source);
+        let name = self.picture_source(source);
         let place = if region.is_empty() { name.clone() } else { heronite_i18n::tr(&region).to_owned() };
         let resolution = self.sizes.read(cx).caption(&image);
         div()

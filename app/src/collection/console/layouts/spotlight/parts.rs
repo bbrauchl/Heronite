@@ -196,7 +196,7 @@ impl CollectionView {
             .child(divider())
             .child(fact(tr!("Last played"), div().child(last)))
             .child(divider())
-            .child(fact(tr!("Platform"), platform));
+            .child(fact(Self::console_origin_label(g), platform));
         if let Some(year) = release_year(g) {
             row = row.child(divider()).child(fact(tr!("Released"), div().child(year.to_string())));
         }

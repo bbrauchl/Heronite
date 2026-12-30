@@ -140,7 +140,7 @@ pub(crate) fn played_line(g: &CollectionGame, last: Option<&str>, long: bool) ->
         Some(ago) => ago,
         None => tr!("Not played yet").to_string(),
     };
-    [Some(when), played_time(g)].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")
+    [g.project_label().map(str::to_owned), Some(when), played_time(g)].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")
 }
 
 /// A card's surface: a soft dark panel with a thin edge.
@@ -192,14 +192,26 @@ impl CollectionView {
     /// "Steam · Installed · 3h 54m played"; the system in place of the store for a ROM.
     pub(super) fn console_facts(&self, g: &CollectionGame) -> String {
         let mut facts = vec![self.console_origin(g).to_string()];
+        if let Some(r) = g.recomp().filter(|r| !r.console.is_empty()) {
+            facts.push(r.console.clone());
+        }
         facts.push(if g.installed { tr!("Installed").into() } else { tr!("Not installed").into() });
         facts.extend(played_time(g).map(|time| tr!("{time} played", time = time)));
         facts.join(" \u{b7} ")
     }
 
-    /// The emulated system, else the store.
+    /// Put the project first so two ports are distinguishable even in a narrow tile.
     pub(super) fn console_origin(&self, g: &CollectionGame) -> SharedString {
-        self.organize().origin(g).to_owned().into()
+        let organize = self.organize();
+        g.project_label().unwrap_or_else(|| organize.origin(g)).to_owned().into()
+    }
+
+    pub(super) fn console_origin_label(g: &CollectionGame) -> &'static str {
+        if g.project_label().is_some() {
+            tr!("Project")
+        } else {
+            tr!("Platform")
+        }
     }
 
     /// The game's status: its name and colour.
@@ -234,6 +246,7 @@ impl CollectionView {
             .gap(u(10.))
             .text_size(u(16.))
             .child(div().font_weight(theme::W_BOLD).text_color(theme::text_primary()).child(self.console_origin(g)))
+            .children(g.recomp().filter(|r| !r.console.is_empty()).map(|r| outlined(r.console.clone(), 14.)))
             .children(release_year(g).map(|y| outlined(y.to_string(), 14.)))
             .children(score.map(|s| {
                 div()

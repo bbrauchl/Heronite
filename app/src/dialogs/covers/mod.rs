@@ -28,6 +28,10 @@ use crate::ui::fields::new_input;
 
 pub use slots::Slot;
 
+fn search_title(game: &Game) -> &str {
+    game.recomp().map(|r| r.game.as_str()).filter(|s| !s.is_empty()).unwrap_or(&game.title)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Busy {
     Saving,
@@ -103,7 +107,7 @@ impl CoversDialog {
         cx.observe(&images, |_, _, cx| cx.notify()).detach();
         let sizes = cx.new(|_| PictureSizes::new(service.clone()));
         cx.observe(&sizes, |_, _, cx| cx.notify()).detach();
-        let query = new_input(window, cx, &game.title, "");
+        let query = new_input(window, cx, search_title(&game), "");
         cx.subscribe_in(&query, window, |this, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::PressEnter { .. }) {
                 this.search(cx);

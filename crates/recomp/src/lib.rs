@@ -22,6 +22,6 @@ pub use catalog::consoles::{console_name, console_short};
 pub use catalog::{Build, Catalog, File, Os, Recomp, Ref, Source};
 pub use install::{install, remove, Outcome};
 pub use installed::{Brought, Installed};
-pub use library::sync_library;
+pub use library::{sync_library, upgrade_library};
 
 pub use heronite_emulation::install::{InstallError, Progress};

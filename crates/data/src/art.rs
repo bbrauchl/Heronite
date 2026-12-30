@@ -192,7 +192,10 @@ pub fn card_cover(ctx: &ArtContext<'_>, game: &CollectionGame) -> Vec<ImageRef> 
     let metadata_cover = game.metadata.as_deref().and_then(|m| m.cover_url.as_deref());
     let store = store_cover(game);
     let (first, second) = if by_hand(game, "cover") { (metadata_cover, store) } else { (store, metadata_cover) };
-    let candidates = [game.art.as_deref().and_then(|a| a.cover_url.as_deref()), recomp_picture(game, "cover"), first, second]
+    // Square tiles crop this chain for a recomp. Keep the matched square
+    // as a fallback if the project image and matched tall cover both fail.
+    let square = recomp_picture(game, "coverSquare").and_then(|_| game.metadata.as_deref()?.cover_square_url.as_deref());
+    let candidates = [game.art.as_deref().and_then(|a| a.cover_url.as_deref()), recomp_picture(game, "cover"), first, second, square]
         .into_iter()
         .chain(defaults.into_iter().filter(|v| v.is_some_and(|v| !v.is_empty() && !is_managed_art(v))))
         .chain([store_header]);
@@ -230,6 +233,8 @@ pub fn stage_art(ctx: &ArtContext<'_>, game: &CollectionGame) -> Vec<ImageRef> {
         game.art.as_deref().and_then(|a| a.hero_url.as_deref()),
         recomp_picture(game, "hero"),
         game.metadata.as_deref().and_then(|m| m.hero_url.as_deref()),
+        // Wide tiles use the background chain for the same reason as square tiles above.
+        recomp_picture(game, "coverWide").and_then(|_| game.metadata.as_deref()?.cover_wide_url.as_deref()),
     ];
     for value in managed.into_iter().flatten().filter(|v| !v.is_empty()) {
         if let Some(item) = ctx.resolve(value) {
@@ -507,7 +512,7 @@ mod tests {
     }
 
     #[test]
-    fn recomp_catalogue_art_wins_over_an_unrelated_title_match() {
+    fn recomp_catalogue_art_precedes_matched_art_and_keeps_it_as_fallback() {
         let (_d, paths) = setup();
         let ctx = ArtContext::new(&paths, None);
         let game = |source: &str, catalogue: bool| {
@@ -518,7 +523,7 @@ mod tests {
                     info.art_cover = Some("https://catalogue/hero.jpg".into());
                 }
                 metadata.field_sources.insert("cover".into(), "lutris".into());
-                metadata.cover_url = Some("https://lutris/paper-cut.jpg".into());
+                metadata.cover_url = Some("https://lutris/ttyd.jpg".into());
                 metadata.hero_url = Some("https://lutris/hero.jpg".into());
                 metadata.cover_square_url = Some("https://other/square.jpg".into());
                 metadata.cover_wide_url = Some("https://other/wide.jpg".into());
@@ -531,11 +536,14 @@ mod tests {
         assert_eq!(stage_art(&ctx, &g)[0], hero);
         assert_eq!(family_cover(&ctx, &g, CoverFamily::Square).chain[0], cover);
         assert_eq!(family_cover(&ctx, &g, CoverFamily::Wide).chain[0], hero);
+        assert_eq!(card_cover(&ctx, &g)[1], ImageRef::Url("https://lutris/ttyd.jpg".into()));
+        assert_eq!(stage_art(&ctx, &g)[1], ImageRef::Url("https://lutris/hero.jpg".into()));
         for family in CoverFamily::EXTRA {
             assert!(!has_family_art(&ctx, &g, family));
+            assert!(family_cover(&ctx, &g, family).chain.contains(&ImageRef::Url(format!("https://other/{}.jpg", family.id()))));
         }
         for g in [game(crate::sideload::RECOMP_SOURCE, false), game("sideload", true)] {
-            assert_eq!(card_cover(&ctx, &g)[0], ImageRef::Url("https://lutris/paper-cut.jpg".into()));
+            assert_eq!(card_cover(&ctx, &g)[0], ImageRef::Url("https://lutris/ttyd.jpg".into()));
             assert_eq!(stage_art(&ctx, &g)[0], ImageRef::Url("https://lutris/hero.jpg".into()));
             for family in CoverFamily::EXTRA {
                 assert!(has_family_art(&ctx, &g, family));

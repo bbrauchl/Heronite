@@ -546,8 +546,17 @@ impl MetadataSource for StoreSource {
 
     fn lookup(&self, ctx: &SourceContext<'_>, game: &SourceGame) -> Lookup<MetadataCandidate> {
         let (app, runner) = (game.app_name.as_str(), game.runner.as_str());
-        local(self.stores.find(ctx.paths, runner, app).map(|g| metadata_from_store_game(app, runner, &g)))
-            .map(candidate(self.d, MatchedBy::Game))
+        local(self.stores.find(ctx.paths, runner, app).map(|g| {
+            let mut md = metadata_from_store_game(app, runner, &g);
+            // Recomp project art is already the library default. Copying it
+            // into metadata can crowd out a matched game's alternative.
+            if game.store.as_deref() == Some(heronite_data::sideload::RECOMP_SOURCE) {
+                md.cover_url = None;
+                md.hero_url = None;
+            }
+            md
+        }))
+        .map(candidate(self.d, MatchedBy::Game))
     }
 }
 

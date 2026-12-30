@@ -2,10 +2,10 @@
 
 use anyhow::Result;
 use heronite_data::library::metadata_key;
-use heronite_data::models::{LocalGameMeta, LocalMetaFile, MetadataFile, RecompInfo};
+use heronite_data::models::{CollectionGameMetadata, LocalGameMeta, LocalMetaFile, MetadataFile, RecompInfo};
 use heronite_data::sideload::RECOMP_SOURCE;
-use heronite_data::{json_store, AppPaths, DataPaths};
-use heronite_metadata::{merge, record, review};
+use heronite_data::{json_store, AppPaths, CollectionGame, DataPaths, Library};
+use heronite_metadata::{merge, record, review, ArtKind};
 
 use crate::{installed, Catalog, Recomp};
 
@@ -41,6 +41,43 @@ pub(crate) fn save_info(paths: &DataPaths, app: &str, recomp: &Recomp) -> Result
             meta.recomp = Some(Box::new(next));
         }
         Ok(())
+    })
+}
+
+/// Older versions also saved the project's pictures as store metadata.
+/// Free those fields for matched art without touching the installed pictures.
+pub fn upgrade_library(lib: &Library) -> Result<bool> {
+    let duplicate = |g: &CollectionGame, md: &CollectionGameMetadata, kind: ArtKind| {
+        let project = if kind == ArtKind::Cover { &g.game.art_square } else { &g.game.art_cover };
+        md.field_sources.get(kind.as_str()).is_some_and(|s| s == "store")
+            && !record::is_by_hand(md, kind.as_str())
+            && project.as_deref().is_some_and(|url| !url.is_empty() && Some(url) == kind.of_record(md))
+    };
+    let mut missing = false;
+    let mut copies = Vec::new();
+    for g in &lib.games {
+        if !g.meta.as_ref().is_some_and(|m| m.source == RECOMP_SOURCE) {
+            continue;
+        }
+        missing |= g.recomp().is_none();
+        for kind in [ArtKind::Cover, ArtKind::Hero] {
+            if g.metadata.as_deref().is_some_and(|md| duplicate(g, md, kind)) {
+                copies.push((g, kind));
+            }
+        }
+    }
+    let upgraded = missing && sync_library(&lib.paths, None)?;
+    if copies.is_empty() {
+        return Ok(upgraded);
+    }
+    json_store::update_if_changed::<MetadataFile, _>(&lib.paths.metadata(), |file| {
+        for (g, kind) in copies {
+            let Some(md) = file.games.get_mut(&g.metadata_key()).filter(|md| duplicate(g, md, kind)) else { continue };
+            merge::clear_field(md, kind.as_str());
+            md.field_sources.shift_remove(kind.as_str());
+            md.fetched_at = None;
+        }
+        Ok(true)
     })
 }
 

@@ -25,6 +25,7 @@ use crate::ui::icon;
 pub(super) const PAGE: usize = 15;
 
 const LAUNCHBOX: &str = heronite_metadata::launchbox::SOURCE;
+pub(super) const MATCHED: &str = "matched-metadata";
 
 type Tile = (&'static str, String, WebImage);
 
@@ -45,16 +46,41 @@ pub(super) struct Found<'a> {
 }
 
 impl CoversDialog {
-    /// Every picture found for the slot: the game's boxes from LaunchBox
-    /// first, then SteamGridDB's (of the style picked) and the web's.
+    pub(super) fn picture_source(&self, id: &str) -> String {
+        if id == MATCHED {
+            tr!("Metadata").to_string()
+        } else {
+            crate::dialogs::metadata_update::words::source_name(&self.service, id)
+        }
+    }
+
+    pub(super) fn thumbnail(source: &str, url: &str) -> ImageRef {
+        if source == MATCHED && std::path::Path::new(url).is_absolute() {
+            ImageRef::File(url.into())
+        } else {
+            ImageRef::Url(url.to_owned())
+        }
+    }
+
+    /// Offer the game's saved match even if the online search failed.
+    /// Don't repeat it if a search source already returned the same image.
+    fn saved_match(&self) -> Option<&WebImage> {
+        let image = self.info(self.slot)?.matched.as_ref()?;
+        let r = &self.results;
+        let style = self.style_shown();
+        let mut online = r.launchbox.iter().map(|c| &c.image).chain(r.steamgrid.iter().filter(|i| styles::keeps(i, style))).chain(&r.web);
+        (!online.any(|i| i.image_url == image.image_url)).then_some(image)
+    }
+
     pub(super) fn found(&self) -> Vec<Found<'_>> {
         let r = &self.results;
         let style = self.style_shown();
+        let matched = self.saved_match().map(|image| Found { source: MATCHED, region: "", image });
         let launchbox = r.launchbox.iter().map(|c| Found { source: LAUNCHBOX, region: &c.region, image: &c.image });
         let sgdb =
             r.steamgrid.iter().filter(|i| styles::keeps(i, style)).map(|image| Found { source: ids::STEAMGRIDDB, region: "", image });
         let web = r.web.iter().map(|image| Found { source: ids::WEB_IMAGES, region: "", image });
-        launchbox.chain(sgdb).chain(web).collect()
+        matched.into_iter().chain(launchbox).chain(sgdb).chain(web).collect()
     }
 
     /// The sources that found pictures, in the grid's order, and how many each.
@@ -62,10 +88,15 @@ impl CoversDialog {
         let r = &self.results;
         let style = self.style_shown();
         let sgdb = r.steamgrid.iter().filter(|i| styles::keeps(i, style)).count();
-        [(LAUNCHBOX, r.launchbox.len()), (ids::STEAMGRIDDB, sgdb), (ids::WEB_IMAGES, r.web.len())]
-            .into_iter()
-            .filter(|(_, n)| *n > 0)
-            .collect()
+        [
+            (MATCHED, usize::from(self.saved_match().is_some())),
+            (LAUNCHBOX, r.launchbox.len()),
+            (ids::STEAMGRIDDB, sgdb),
+            (ids::WEB_IMAGES, r.web.len()),
+        ]
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .collect()
     }
 
     pub(super) fn sources_found(&self) -> usize {
@@ -129,7 +160,7 @@ impl CoversDialog {
                 .on_click(cx.listener(|this, _, _, cx| this.show_source(None, cx))),
         );
         for (id, n) in counts {
-            let name = crate::dialogs::metadata_update::words::source_name(&self.service, id);
+            let name = self.picture_source(id);
             row = row.child(
                 pill(SharedString::from(format!("cv-source-{id}")), shown == Some(id))
                     .child(labels::mark(id, &name, 16.))
@@ -143,7 +174,7 @@ impl CoversDialog {
 
     fn tile_label(&self, source: Option<&str>, text: String, resolution: Option<String>) -> Div {
         let mark = source.map(|id| {
-            let name = crate::dialogs::metadata_update::words::source_name(&self.service, id);
+            let name = self.picture_source(id);
             labels::mark(id, &name, 16.)
         });
         let line = |color: Hsla, size: f32, text: String| div().min_w_0().truncate().text_size(px(size)).text_color(color).child(text);
@@ -204,8 +235,8 @@ impl CoversDialog {
         )
     }
 
-    fn found_picture(&mut self, url: &str, w: f32, h: f32, cx: &mut Context<Self>) -> Div {
-        let chain = vec![ImageRef::Url(url.to_owned())];
+    fn found_picture(&mut self, source: &str, url: &str, w: f32, h: f32, cx: &mut Context<Self>) -> Div {
+        let chain = vec![Self::thumbnail(source, url)];
         if self.slot == Slot::Logo {
             return self.picture_box(self.slot, "found", &chain, w, h, cx);
         }
@@ -216,11 +247,11 @@ impl CoversDialog {
 
     fn found_tile(&mut self, i: usize, (source, region, image): Tile, w: f32, h: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let selected = self.selected == Some(i);
-        let pic = self.found_picture(&image.thumb_url, w, h, cx);
+        let pic = self.found_picture(source, &image.thumb_url, w, h, cx);
         let resolution = self.sizes.read(cx).caption(&image);
         // LaunchBox's region names are English; the ones Settings offers are translated.
         let name = match region.is_empty() {
-            true => crate::dialogs::metadata_update::words::source_name(&self.service, source),
+            true => self.picture_source(source),
             false => heronite_i18n::tr(&region).to_owned(),
         };
         Self::tile_frame(SharedString::from(format!("cv-found-{i}")), selected)

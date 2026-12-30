@@ -233,6 +233,31 @@ fn an_archive_in_an_archive_is_opened_and_a_lone_program_gets_a_stable_name() {
 }
 
 #[test]
+fn an_existing_project_frees_duplicate_store_art_for_metadata_once() {
+    let pc = Pc::new();
+    let app = pc.install("v1", &[(exe("party"), program("v1"))]).unwrap().app_name;
+    let key = format!("sideload:{app}");
+    json_store::write(
+        &pc.paths.metadata(),
+        &serde_json::json!({"games": {&key: {
+            "appName": &app, "runner": "sideload", "fetchedAt": "2026-01-01",
+            "coverUrl": "https://x/cover.jpg", "heroUrl": "https://x/hero.jpg",
+            "fieldSources": {"cover": "store", "hero": "store"}, "lockedFields": ["hero"]
+        }}}),
+    )
+    .unwrap();
+    let load = || heronite_data::Library::load(&pc.paths).unwrap();
+    assert!(crate::upgrade_library(&load()).unwrap());
+    let lib = load();
+    let g = lib.get(&format!("sideload_{app}")).unwrap();
+    assert_eq!(g.game.art_square.as_deref(), Some("https://x/cover.jpg"));
+    let md = g.metadata.as_ref().unwrap();
+    assert!(md.cover_url.is_none() && !md.field_sources.contains_key("cover") && md.fetched_at.is_none());
+    assert_eq!(md.hero_url.as_deref(), Some("https://x/hero.jpg"));
+    assert!(!crate::upgrade_library(&lib).unwrap());
+}
+
+#[test]
 fn older_recomps_recover_the_game_by_id_and_forget_project_name_matches_once() {
     let pc = Pc::new();
     let files = [(exe("party"), program("v1"))];

@@ -88,7 +88,7 @@ impl CoversDialog {
         let game = MetadataApplyArgs {
             app_name: self.game.app_name.clone(),
             runner: self.runner.clone(),
-            title: self.game.title.clone(),
+            title: super::search_title(&self.game).to_owned(),
             steam_app_id: self.game.steam_app_id.clone(),
             ..Default::default()
         };
@@ -174,10 +174,13 @@ impl CoversDialog {
     /// "Use for <family>": downloads the picture picked (`pick`, else the
     /// selection) as the slot's.
     pub(super) fn use_selected(&mut self, pick: Option<usize>, cx: &mut Context<Self>) {
-        let Some(image) = pick.or(self.selected).and_then(|i| self.found().get(i).map(|f| f.image.clone())) else {
+        let Some((source, image)) = pick.or(self.selected).and_then(|i| self.found().get(i).map(|f| (f.source, f.image.clone()))) else {
             return;
         };
         self.selected = pick.or(self.selected);
+        if source == found::MATCHED && std::path::Path::new(&image.image_url).is_absolute() {
+            return self.use_file(image.image_url, cx);
+        }
         let kind = self.kind();
         let url = image.image_url.clone();
         self.save(

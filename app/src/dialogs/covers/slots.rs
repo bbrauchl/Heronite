@@ -4,10 +4,10 @@ use heronite_data::art::CoverOrigin;
 use heronite_data::cover_family::CoverFamily;
 use heronite_i18n::tr;
 use heronite_images::ImageRef;
-use heronite_metadata::ArtKind;
+use heronite_metadata::{ArtKind, WebImage};
 
 use super::{words, Busy, CoversDialog};
-use crate::dialogs::art_images::{logo_picture, picture, GameChains};
+use crate::dialogs::art_images::{chain_for_url, first_address, logo_picture, picture, GameChains};
 use crate::dialogs::metadata_update::words::source_name;
 use crate::icons::Icon;
 use crate::theme;
@@ -88,6 +88,16 @@ pub(super) struct SlotInfo {
     /// Where the picture comes from ("IGDB", "Your own picture"), when it
     /// is the slot's own.
     pub from: Option<String>,
+    /// The saved metadata picture behind a recomp's current artwork.
+    pub matched: Option<WebImage>,
+}
+
+fn matched_picture(current: &[ImageRef], candidate: &[ImageRef]) -> Option<WebImage> {
+    if current.first() == candidate.first() {
+        return None;
+    }
+    let url = first_address(candidate)?;
+    Some(WebImage { image_url: url.clone(), thumb_url: url, width: 0, height: 0, style: String::new(), animated: false })
 }
 
 fn logo_uses_fetched(game: &heronite_data::CollectionGame) -> bool {
@@ -104,7 +114,7 @@ impl CoversDialog {
             .into_iter()
             .map(|slot| {
                 let custom = slot.kind().of_art(&self.art).is_some_and(|u| !u.is_empty());
-                let fetched = md.as_deref().and_then(|m| slot.kind().of_record(m)).is_some_and(|u| !u.is_empty());
+                let fetched = md.as_deref().and_then(|m| slot.kind().of_record(m)).filter(|u| !u.is_empty());
                 let (chain, origin) = match slot {
                     Slot::Cover(f) => chains.family(f),
                     Slot::Background => (chains.stage.clone(), CoverOrigin::Own),
@@ -116,17 +126,30 @@ impl CoversDialog {
                     _ if origin.is_cropped() => Look::Cropped(origin),
                     _ => Look::Own,
                 };
-                let prefer_fetched = fetched && (slot != Slot::Logo || logo_uses_fetched(&self.game));
+                let recomp = self.game.recomp().filter(|_| slot != Slot::Logo);
+                let matched = recomp.and_then(|_| {
+                    let candidate = chain_for_url(&self.ctx.data_paths, self.ctx.lib.settings.screenshots_folder(), fetched?);
+                    matched_picture(&chain, &candidate)
+                });
+                let project_art = recomp.and_then(|_| match slot {
+                    Slot::Cover(CoverFamily::Tall) => self.game.game.art_square.as_deref(),
+                    Slot::Background => self.game.game.art_cover.as_deref(),
+                    _ => None,
+                });
+                let prefer_fetched = fetched.is_some() && (slot != Slot::Logo || logo_uses_fetched(&self.game));
                 let from = match () {
                     _ if look != Look::Own => None,
                     _ if custom => Some(tr!("Your own picture").to_string()),
+                    _ if matches!(chain.first(), Some(ImageRef::Url(url)) if Some(url.as_str()) == project_art) => {
+                        Some(self.game.project_label().unwrap_or(tr!("Project")).to_owned())
+                    }
                     _ => match source(slot.kind().as_str()).filter(|_| prefer_fetched) {
                         Some("manual") => Some(tr!("Your own picture").to_string()),
                         Some(id) => Some(source_name(&self.service, id)),
                         None => Some(tr!("From the store").to_string()),
                     },
                 };
-                SlotInfo { slot, chain, look, custom, from }
+                SlotInfo { slot, chain, look, custom, from, matched }
             })
             .collect();
     }
@@ -282,5 +305,26 @@ impl CoversDialog {
             col = col.child(self.slot_row(i, cx));
         }
         col
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::found::MATCHED;
+    use super::{matched_picture, CoversDialog, ImageRef};
+
+    #[test]
+    fn saved_art_is_a_choice_only_when_it_differs_from_the_picture_shown() {
+        let project = ImageRef::Url("https://catalogue/paperboat.jpg".into());
+        let matched = ImageRef::Url("https://provider/paper-mario.jpg".into());
+        let chain = [project.clone(), matched.clone()];
+        assert!(matched_picture(&chain, &[]).is_none());
+        assert!(matched_picture(&chain, &[project]).is_none());
+        let choice = matched_picture(&chain, std::slice::from_ref(&matched)).unwrap();
+        assert_eq!(CoversDialog::thumbnail(MATCHED, &choice.thumb_url), matched);
+        let file = ImageRef::File(std::env::temp_dir().join("paper-mario.jpg"));
+        let choice = matched_picture(&chain, std::slice::from_ref(&file)).unwrap();
+        assert_eq!(CoversDialog::thumbnail(MATCHED, &choice.thumb_url), file);
+        assert!(matches!(CoversDialog::thumbnail("web", &choice.thumb_url), ImageRef::Url(_)));
     }
 }

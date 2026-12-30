@@ -286,6 +286,16 @@ impl CollectionGame {
         Details::compute(&self.game, self.meta.as_deref(), self.metadata.as_deref(), None, None)
     }
 
+    pub fn recomp(&self) -> Option<&RecompInfo> {
+        self.meta.as_deref().filter(|m| m.source == crate::sideload::RECOMP_SOURCE)?.recomp.as_deref()
+    }
+
+    /// A secondary label for distinguishing ports without repeating the title.
+    pub fn project_label(&self) -> Option<&str> {
+        let project = self.recomp()?.project.trim();
+        (!project.is_empty() && !project.eq_ignore_ascii_case(self.title.trim())).then_some(project)
+    }
+
     /// Case-insensitive substring match against `title` (expects `needle_lower`
     /// to already be lowercase). Avoids allocating for ASCII titles.
     pub fn title_contains_lower(&self, needle_lower: &str) -> bool {
@@ -1272,6 +1282,23 @@ pub(crate) mod tests_support {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn projects_of_one_game_keep_their_own_secondary_labels() {
+        for project in ["PaperBoat", "Paper Mario: Recompiled", "Paper Mario", ""] {
+            let g = tests_support::game_with(project, "sideload", |_, _, _, meta, _| {
+                meta.source = crate::sideload::RECOMP_SOURCE.into();
+                meta.recomp = Some(Box::new(RecompInfo {
+                    project: project.into(),
+                    game: "Paper Mario".into(),
+                    console: "Nintendo 64".into(),
+                    ..Default::default()
+                }));
+            });
+            assert_eq!(g.title, "Paper Mario");
+            assert_eq!(g.project_label(), (!project.is_empty() && project != "Paper Mario").then_some(project));
+        }
+    }
 
     #[test]
     fn empty_directory_loads_an_empty_library() {

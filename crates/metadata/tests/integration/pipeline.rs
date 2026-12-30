@@ -257,7 +257,8 @@ fn recomp_lookups_use_the_game_and_require_its_console_unless_pinned() {
     let server = Server::start(move |req| match req.path() {
         "/lutris/api/games" => Resp::json(json!({"results": [{"name": title, "slug": "ttyd"}]})),
         "/lutris/api/games/ttyd" => Resp::json(json!({
-            "name": title, "description": "The original game", "year": 2004, "platforms": ["Nintendo GameCube"]
+            "name": title, "description": "The original game", "year": 2004, "platforms": ["Nintendo GameCube"],
+            "coverart": "https://provider/ttyd.jpg", "background_url": "https://provider/ttyd-hero.jpg"
         })),
         "/lutris/api/games/paper-cut" => Resp::json(json!({
             "name": "Paper Cut", "description": "Another game", "year": 2025, "platforms": ["Windows"]
@@ -279,15 +280,32 @@ fn recomp_lookups_use_the_game_and_require_its_console_unless_pinned() {
         }}),
     )
     .unwrap();
-    let service = MetadataService::with_endpoints(paths, server.endpoints());
+    json_store::write(
+        &paths.sideload_library(),
+        &json!({"games": [{
+            "runner":"sideload", "app_name":"Paper Cut", "title":"Paper Cut", "install":{},
+            "art_square":"https://project/cover.jpg", "art_cover":"https://project/hero.jpg"
+        }]}),
+    )
+    .unwrap();
+    let service = MetadataService::with_endpoints(paths.clone(), server.endpoints());
     let lookup = |project: &str| MetadataApplyArgs {
         only_sources: Some(vec!["lutris".into()]),
         lutris_slug: Some("paper-cut".into()),
         ..args(project, "Paper Cut")
     };
-    let saved = service.apply_game_metadata(&lookup("Paper Cut")).unwrap();
+    let project = MetadataApplyArgs { only_sources: Some(vec!["store".into(), "lutris".into()]), ..lookup("Paper Cut") };
+    let saved = service.apply_game_metadata(&project).unwrap();
     assert_eq!(saved.description.as_deref(), Some("The original game"));
     assert_eq!(saved.release_date.as_deref(), Some("2004"));
+    assert_eq!(saved.cover_url.as_deref(), Some("https://provider/ttyd.jpg"));
+    assert_eq!(saved.hero_url.as_deref(), Some("https://provider/ttyd-hero.jpg"));
+    let lib = heronite_data::Library::load(&paths).unwrap();
+    let g = lib.get("sideload_Paper Cut").unwrap();
+    let ctx = heronite_data::ArtContext::new(&paths, None);
+    let url = |s: &str| heronite_data::ImageRef::Url(s.into());
+    assert_eq!(heronite_data::art::card_cover(&ctx, g)[..2], [url("https://project/cover.jpg"), url("https://provider/ttyd.jpg")]);
+    assert_eq!(heronite_data::art::stage_art(&ctx, g)[..2], [url("https://project/hero.jpg"), url("https://provider/ttyd-hero.jpg")]);
     let switch = service.preview_game_metadata(&lookup("TTYDRecomp")).unwrap();
     assert!(switch.candidates.is_empty());
     assert!(service.preview_game_metadata(&lookup("unknown")).unwrap().candidates.is_empty());

@@ -100,7 +100,10 @@ fn caption(g: &CollectionGame, sort: SortMode, o: &Organize, locale: DateLocale)
 
 fn chosen_caption(g: &CollectionGame, lib: &Library, ui: &UiState, o: &Organize) -> Option<Caption> {
     match theme::appearance().cover_label {
-        CoverLabel::Auto => caption(g, ui.sort, o, DateLocale::current()),
+        CoverLabel::Auto => g
+            .project_label()
+            .map(|project| Caption { icon: Icon::DeveloperBoard, text: project.to_owned().into(), muted: false, rating: None, tint: None })
+            .or_else(|| caption(g, ui.sort, o, DateLocale::current())),
         CoverLabel::Playtime | CoverLabel::Title | CoverLabel::Nothing => None,
         CoverLabel::LastPlayed => Some(match g.last_played.as_deref().and_then(days_since) {
             Some(days) => Caption { icon: Icon::History, text: days_ago(days).into(), muted: false, rating: None, tint: None },
@@ -220,7 +223,7 @@ pub(super) fn focus_vm(lib: &Library, wiki: &WikiCache, g: &CollectionGame, play
         facet,
     };
 
-    if let Some(r) = g.meta.as_ref().and_then(|m| m.recomp.as_deref()) {
+    if let Some(r) = g.recomp() {
         for (field, value) in [(DetailField::Project, &r.project), (DetailField::Console, &r.console)] {
             if !value.is_empty() {
                 rows.push(DetailRow { field, label: field.label().into(), value: text(value), split: false });

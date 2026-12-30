@@ -27,12 +27,10 @@ struct Loaded {
 fn load_all(data_paths: &DataPaths, cache: &std::path::Path, include_hidden: bool) -> anyhow::Result<Loaded> {
     let t = Instant::now();
     let mut lib = Library::load_with(data_paths, include_hidden)?;
-    if lib.games.iter().any(|g| g.meta.as_ref().is_some_and(|m| m.source == heronite_data::sideload::RECOMP_SOURCE && m.recomp.is_none())) {
-        match heronite_recomp::sync_library(data_paths, None) {
-            Ok(true) => lib = Library::load_with(data_paths, include_hidden)?,
-            Ok(false) => {}
-            Err(e) => log::warn!("recomps: upgrading the library: {e:#}"),
-        }
+    match heronite_recomp::upgrade_library(&lib) {
+        Ok(true) => lib = Library::load_with(data_paths, include_hidden)?,
+        Ok(false) => {}
+        Err(e) => log::warn!("recomps: upgrading the library: {e:#}"),
     }
     let wiki = WikiCache::load(data_paths);
     let categories = heronite_data::categories::Categories::load(data_paths);

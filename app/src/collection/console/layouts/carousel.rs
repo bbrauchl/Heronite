@@ -434,7 +434,7 @@ impl CollectionView {
             .child(divider())
             .child(fact(tr!("Last played"), div().child(last)))
             .child(divider())
-            .child(fact(tr!("Platform"), div().child(self.console_origin(g))));
+            .child(fact(Self::console_origin_label(g), div().child(self.console_origin(g))));
         if let Some((name, colour)) = self.console_status(g) {
             let dot = div().flex_none().size(u(8.)).rounded_full().bg(kit::tint(colour));
             row = row.child(divider()).child(fact(tr!("Status"), div().child(dot).child(name)));
