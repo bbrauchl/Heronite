@@ -7,6 +7,7 @@ use heronite_mods::order::LayerPolicy;
 
 use super::browse::Source;
 use super::render_row::ModRowKind;
+use super::reorder::{OrderList, OrderRow};
 use super::{format, Confirm, ModsPanel, Tab, View};
 use crate::icons::Icon;
 use crate::theme;
@@ -28,12 +29,46 @@ impl ModsPanel {
             return col.when(!v.g.list.loadouts.is_empty(), |col| col.child(self.saved_loadouts(v, cx)));
         }
         let mut rows = installed_mods(&v.g.list);
-        let order = heronite_mods::order::installed_ids(&v.g.list);
-        rows.sort_by_cached_key(|group| {
-            let ids = group.layer_ids();
-            order.iter().position(|id| ids.contains(id)).unwrap_or(usize::MAX)
-        });
-        col.child(self.mod_list(v, rows, scroll, cx)).child(self.saved_loadouts(v, cx)).child(self.overwrite_card(v, window, cx))
+        let can_reorder = rows.iter().filter(|m| !m.layer_ids().is_empty()).take(2).count() > 1
+            || rows.iter().any(|m| m.layer_ids().len() > 1 && m.layer_policy(&v.g.list) != Some(LayerPolicy::Flattened));
+        let query = self.installed_filter.query(cx);
+        let terms: Vec<_> = query.split_whitespace().collect();
+        rows.retain(|group| self.installed_filter.mode.matches(group, &v.g.list, v.g.conflicts.as_deref(), &terms));
+        rows.sort_by_cached_key(|m| m.name().to_lowercase());
+        let keys: Vec<_> = rows.iter().map(InstalledGroup::id).collect();
+        self.reorder.retain_visible(OrderList::Basic, &keys);
+        let selected: Vec<_> =
+            rows.iter().zip(&keys).filter(|(_, id)| self.reorder.selected(OrderList::Basic, id)).map(|(m, _)| m).collect();
+        let mut header = div().flex().items_center().gap(px(12.)).child(caption(tr!("Mods")).m_0().flex_none());
+        if selected.len() > 1 {
+            let ids: Vec<_> = selected.iter().map(|m| m.id()).collect();
+            let mut bar = div().flex().flex_1().flex_wrap().items_center().justify_end().gap(px(5.));
+            for (on, label) in [(true, tr!("Enable")), (false, tr!("Disable"))] {
+                let ids = ids.clone();
+                bar = bar.child(button_sm(format!("mods-bulk-{on}"), ButtonKind::Glass, label).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.service.update(cx, |s, cx| s.set_mods_enabled(&this.key, &ids, on, cx));
+                    },
+                )));
+            }
+            let packages = selected.iter().flat_map(|m| m.members()).map(|(_, p)| p.id.clone()).collect();
+            header = header.child(bar.child(self.delete_button(packages, cx)));
+        } else {
+            header = header.child(super::render_selection::selection_hint().flex_1().min_w_0().text_right());
+        }
+        let load_order = button_sm("mods-advanced-order-open", ButtonKind::Glass, tr!("Load Order…")).flex_none().on_click(cx.listener(
+            |this, _, _, cx| {
+                this.menu = None;
+                this.open_order(Default::default(), cx);
+                cx.notify();
+            },
+        ));
+        let list = if rows.is_empty() { self.no_matches(OrderList::Basic, cx) } else { self.mod_list(v, rows, scroll, cx) };
+        col.child(header.when(can_reorder, |header| header.child(load_order)))
+            .child(self.filters(OrderList::Basic, cx))
+            .child(list)
+            .child(self.saved_loadouts(v, cx))
+            .child(self.overwrite_card(v, window, cx))
     }
 
     fn saved_loadouts(&self, v: &View, cx: &mut Context<Self>) -> Div {
@@ -86,10 +121,14 @@ impl ModsPanel {
         )
     }
 
-    fn mod_list(&mut self, v: &View, rows: Vec<InstalledGroup<'_>>, _scroll: ScrollHandle, cx: &mut Context<Self>) -> Div {
+    fn mod_list(&mut self, v: &View, rows: Vec<InstalledGroup<'_>>, scroll: ScrollHandle, cx: &mut Context<Self>) -> Div {
         let needed = super::render_row::needed_by(&v.g);
         let mut card = card_box().px(px(6.)).py(px(4.));
-        let ids: Vec<_> = rows.iter().map(InstalledGroup::layer_ids).collect();
+        let view = self.order_view(
+            OrderList::Basic,
+            rows.iter().map(|group| OrderRow { key: group.id(), layers: group.layer_ids(), anchors: vec![] }).collect(),
+            scroll,
+        );
         for (i, group) in rows.into_iter().enumerate() {
             let item = match &group {
                 InstalledGroup::Downloads(files) if group.is_standalone(&v.g.list) => {
@@ -99,18 +138,7 @@ impl ModsPanel {
                 }
                 _ => self.group_row(v, group, false, &needed, cx).into_any_element(),
             };
-            let mut row = div().flex().items_center().child(div().flex_1().child(item));
-            for (target, after, label) in [(i.wrapping_sub(1), false, "↑"), (i + 1, true, "↓")] {
-                if let Some(to) = ids.get(target) {
-                    let (moving, to) = (ids[i].clone(), to.clone());
-                    row = row.child(button_sm(format!("move-{i}-{target}"), ButtonKind::Glass, label).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.service.update(cx, |s, cx| s.move_layers(&this.key, &moving, &to, after, cx));
-                        },
-                    )));
-                }
-            }
-            card = card.child(row);
+            card = card.child(self.order_row(&view, i, i, item, cx));
         }
         card
     }
@@ -139,6 +167,7 @@ impl ModsPanel {
                 row = row.child(button_sm(format!("mods-policy-{mode:?}"), kind, label).on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if current != mode {
+                        this.reorder.history = Default::default();
                         this.service.update(cx, |service, cx| service.set_layer_policy(&this.key, &scope, mode, cx));
                     }
                 })));

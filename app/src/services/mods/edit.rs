@@ -218,6 +218,10 @@ impl ModsService {
         );
     }
 
+    pub(crate) fn set_mods_enabled(&mut self, key: &str, ids: &[String], on: bool, cx: &mut Context<Self>) {
+        self.edit_list(key, true, |list| heronite_mods::catalog::set_enabled(list, ids, on), cx);
+    }
+
     pub(crate) fn set_group_paused(&mut self, game_key: &str, id: &str, paused: bool, cx: &mut Context<Self>) {
         self.edit_list(
             game_key,
@@ -270,6 +274,10 @@ impl ModsService {
         );
     }
 
+    pub(crate) fn set_layers_enabled(&mut self, key: &str, ids: &std::collections::HashSet<LayerId>, on: bool, cx: &mut Context<Self>) {
+        self.edit_list(key, true, |list| heronite_mods::layers::set_enabled(list, ids, on), cx);
+    }
+
     pub(crate) fn move_layers(
         &mut self,
         key: &str,
@@ -293,6 +301,25 @@ impl ModsService {
             cx,
         );
         result
+    }
+
+    pub(crate) fn restore_order(&mut self, key: &str, current: &[LayerId], next: &[LayerId], cx: &mut Context<Self>) -> bool {
+        self.edit_list(
+            key,
+            true,
+            |list| {
+                if order::installed_ids(list) != current
+                    || next.len() != current.len()
+                    || !order::respects_fixed_order(list, next)
+                    || current.iter().collect::<std::collections::HashSet<_>>() != next.iter().collect()
+                {
+                    return false;
+                }
+                list.layer_order = next.to_vec();
+                true
+            },
+            cx,
+        )
     }
 
     pub(super) fn edit_rename(&mut self, game_key: &str, mod_id: &str, name: String, cx: &mut Context<Self>) {

@@ -1,6 +1,7 @@
 mod actions;
 mod browse;
 mod debug;
+mod filters;
 mod fixture;
 mod format;
 mod game_tab;
@@ -13,9 +14,12 @@ mod render_list;
 mod render_menu;
 mod render_notes;
 mod render_options;
+mod render_order;
 mod render_plugins;
 mod render_row;
+mod render_selection;
 mod render_support;
+mod reorder;
 
 pub use render_support::experimental_pill;
 
@@ -117,6 +121,7 @@ impl View {
 pub(super) enum Confirm {
     Remove(String),
     RemoveGroup(String),
+    DeletePackages(std::collections::BTreeSet<String>),
     ClearOverwrite,
     ForgetGame,
 }
@@ -142,18 +147,23 @@ pub struct ModsPanel {
     menu: Option<RowMenu>,
     rename: Option<Rename>,
     confirm: Option<Confirm>,
+    _order_keys: Subscription,
     configuring: Option<String>,
     option_submenus: HashSet<(String, usize)>,
     option_focus: Option<(String, String)>,
     option_screenshot: Option<render_options::Screenshot>,
+    advanced_order: bool,
     config_width: f32,
     checking: HashSet<String>,
     debug_tip: Option<render_support::Tip>,
     naming_overwrite: Option<Entity<InputState>>,
     loadout_name: Entity<InputState>,
+    installed_filter: filters::ListFilter,
+    order_filter: filters::ListFilter,
     browse: browse::Browse,
     links: game_tab::LinksForm,
     placement: Option<placement::Placement>,
+    reorder: reorder::Reorder,
     fixture: Option<fixture::Fixture>,
 }
 
@@ -199,18 +209,23 @@ impl ModsPanel {
             menu: None,
             rename: None,
             confirm: None,
+            _order_keys: Self::order_shortcuts(window, cx),
             configuring: None,
             option_submenus: HashSet::new(),
             option_focus: None,
             option_screenshot: None,
+            advanced_order: false,
             config_width: 0.,
             checking: HashSet::new(),
             debug_tip: None,
             naming_overwrite: None,
             loadout_name,
+            installed_filter: filters::ListFilter::new(filters::Filter::All, window, cx),
+            order_filter: filters::ListFilter::new(filters::Filter::Enabled, window, cx),
             browse,
             links,
             placement: None,
+            reorder: Default::default(),
             fixture,
         };
         this.sync_links_form(window, cx);
@@ -229,8 +244,21 @@ impl ModsPanel {
     }
 
     /// Esc closes what is open inside the drawer first. True when it did.
-    pub fn on_escape(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub fn on_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.reorder.cancel() {
+            cx.stop_active_drag(window);
+            cx.notify();
+            return true;
+        }
+        if matches!(self.confirm, Some(Confirm::DeletePackages(_))) {
+            self.confirm = None;
+            cx.notify();
+            return true;
+        }
         let used = if self.placement.take().is_some() || self.option_screenshot.take().is_some() || self.menu.take().is_some() {
+            true
+        } else if self.advanced_order {
+            self.close_order();
             true
         } else {
             self.rename.take().is_some()
@@ -278,6 +306,7 @@ impl ModsPanel {
     }
 
     pub(in crate::dialogs) fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.close_order();
         self.configuring = None;
         self.tab = tab;
         self.menu = None;
@@ -378,6 +407,8 @@ impl ModsPanel {
         if let Some(v) = &view {
             stack.extend(self.configure_dialog(v, window, cx));
             stack.extend(self.render_row_menu(v, cx));
+            stack.extend(self.advanced_order_dialog(v, window, cx));
+            stack.extend(self.delete_dialog(v, cx));
         }
         stack.extend(self.placement_dialog(window, cx));
         stack.extend(self.option_screenshot_dialog(window, cx));
