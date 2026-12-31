@@ -137,6 +137,19 @@ pub(super) struct RowMenu {
     pub at: Point<Pixels>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum ConflictRow {
+    Mod(String),
+    Package { group: String, id: String },
+    Layer(heronite_mods::order::LayerId),
+}
+
+#[derive(Default)]
+struct ConflictDetails {
+    expanded: Option<ConflictRow>,
+    peers: HashSet<render_conflicts::PeerKey>,
+}
+
 pub struct ModsPanel {
     game: Arc<CollectionGame>,
     key: String,
@@ -147,6 +160,8 @@ pub struct ModsPanel {
     menu: Option<RowMenu>,
     rename: Option<Rename>,
     confirm: Option<Confirm>,
+    mod_conflicts: ConflictDetails,
+    layer_conflicts: ConflictDetails,
     _order_keys: Subscription,
     configuring: Option<String>,
     option_submenus: HashSet<(String, usize)>,
@@ -209,6 +224,8 @@ impl ModsPanel {
             menu: None,
             rename: None,
             confirm: None,
+            mod_conflicts: ConflictDetails::default(),
+            layer_conflicts: ConflictDetails::default(),
             _order_keys: Self::order_shortcuts(window, cx),
             configuring: None,
             option_submenus: HashSet::new(),
@@ -258,7 +275,14 @@ impl ModsPanel {
         let used = if self.placement.take().is_some() || self.option_screenshot.take().is_some() || self.menu.take().is_some() {
             true
         } else if self.advanced_order {
-            self.close_order();
+            if self.layer_conflicts.expanded.is_some() {
+                self.close_conflicts();
+            } else {
+                self.close_order();
+            }
+            true
+        } else if self.mod_conflicts.expanded.is_some() {
+            self.close_conflicts();
             true
         } else {
             self.rename.take().is_some()
@@ -307,6 +331,7 @@ impl ModsPanel {
 
     pub(in crate::dialogs) fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.close_order();
+        self.close_conflicts();
         self.configuring = None;
         self.tab = tab;
         self.menu = None;

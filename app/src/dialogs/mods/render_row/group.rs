@@ -8,7 +8,7 @@ use heronite_mods::catalog::InstalledMod as InstalledGroup;
 use super::super::render_conflicts::title_with_conflicts;
 use super::super::render_options::paused_group_message;
 
-use super::super::{format, Confirm, ModsPanel, View};
+use super::super::{format, Confirm, ConflictRow, ModsPanel, View};
 use super::{metadata_badge, row_details, row_meta, row_title, ModRowKind, FILE_THUMB_SIZE, MOD_THUMB_SIZE};
 use crate::theme;
 use crate::ui::controls::{button_sm, caption, toggle, ButtonKind};
@@ -65,6 +65,8 @@ impl ModsPanel {
         let paused = v.g.list.paused_groups.contains(&id);
         let switch = self.group_switch(format!("mods-sw-{id}"), &id, paused, cx);
         let conflicts = v.g.conflicts.as_ref().and_then(|c| c.per_group.get(&id)).filter(|c| !paused && c.has_conflicts());
+        let conflict_row = ConflictRow::Mod(id.clone());
+        let expanded = foreground && self.mod_conflicts.expanded.as_ref() == Some(&conflict_row);
         let thumb = self.thumb(first, MOD_THUMB_SIZE, cx);
         let mut meta = row_meta(false).child(metadata_badge(
             format!("mods-source-{id}"),
@@ -85,7 +87,7 @@ impl ModsPanel {
         if let Some(author) = author {
             meta = meta.child(div().min_w_0().max_w(px(150.)).truncate().child(author.to_string()));
         }
-        let badges = conflicts.map(|c| self.conflict_badges(c)).unwrap_or_default();
+        let badges = conflicts.map(|c| self.conflict_badges(&id, &conflict_row, c, cx)).unwrap_or_default();
         let heading = title_with_conflicts(row_title(title.to_owned(), None).min_w_0(), badges);
         row = row.child(
             div()
@@ -99,6 +101,11 @@ impl ModsPanel {
                 .when(!configuring, |row| row.child(self.configure_button(id.clone(), cx)))
                 .child(self.more_button(&id, true, cx)),
         );
+        if expanded {
+            if let Some(c) = conflicts {
+                row = self.expanded_row(row, &v.g, &conflict_row, &c.files, cx);
+            }
+        }
         if configuring {
             if paused {
                 row = row

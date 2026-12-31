@@ -108,6 +108,32 @@ the last surviving slot of their package. New packages follow the last run
 of their logical mod. Unrelated downloads append. Disabled slots participate
 in these decisions.
 
+**Installed**, **Configure** and **Load Order** show both **Overrides** and
+**Overridden by** when both apply. Each badge counts distinct installed
+mods, even if several downloads supply the same files. Package counts cover
+only the files the package supplies in the current mod. When all overrides
+in one direction are internal, the badge counts layers in that direction.
+Hover over **Overridden by** to see if every file has been overridden.
+
+**Overwrite** is always last. Game-created files and changed copies persist
+there between launches. Click a conflict badge to list the other layers under
+**Overrides** and **Overridden by**. Expand a layer to see the files it shares
+with the current mod. Click outside the mod to close its details.
+
+**Overwrite** counts paths where a saved file or deletion takes priority
+over a mod. The saved copy can have identical contents. Expand **Overwrite**
+to see the paths. Its folder icon opens the game's writable folder.
+Overwrite is always enabled and cannot be dragged, disabled or deleted.
+It never participates in bulk actions.
+
+In **Installed**, **Configure** or **Load Order**, choose **Show conflicts**
+beside a specific entry. Load Order selects the current mod's affected
+layers and the entry you chose. A flattened mod is selected as a single row. If the game changed the files, the other
+side is the locked **Overwrite** row. Other writers of the same files stay
+unselected. When you start in Load Order, the file list stays open so you
+can compare another pair. Drag the selection by a handle, Ctrl-click to
+adjust it, click another row to replace it, or click empty space to clear it.
+
 ## Packages and layers
 
 A **package** owns the installed files, the archive reference, update identity

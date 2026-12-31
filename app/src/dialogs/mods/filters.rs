@@ -158,6 +158,7 @@ impl ModsPanel {
                 cx.stop_propagation();
                 let filter = this.list_filter(list);
                 filter.mode = if filter.mode == mode { Filter::All } else { mode };
+                this.close_conflicts();
                 cx.notify();
             })));
         }
