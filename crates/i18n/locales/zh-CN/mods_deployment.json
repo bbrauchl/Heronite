@@ -2,5 +2,11 @@
   "Combines mods and speeds up folder lookups by reporting one link per directory.": "合并模组，并将每个目录的链接数报告为 1 以加快文件夹查找速度。",
   "Combines enabled mods into one layer at launch for faster file lookups.": "启动时将已启用的模组合并为一层，加快文件查找速度。",
   "Deployment backend": "部署方式",
-  "Mounts each layer separately. File lookups can be slower with many mods.": "单独挂载每一层。模组较多时，查找文件的速度可能变慢。"
+  "Mounts each layer separately. File lookups can be slower with many mods.": "单独挂载每一层。模组较多时，查找文件的速度可能变慢。",
+  "Kernel OverlayFS is unavailable. Check user namespace and filesystem support or choose a FUSE backend in Mods → Game. {error}": "内核 OverlayFS 不可用。请检查用户命名空间和文件系统支持，或在模组 → 游戏中选择 FUSE 后端。{error}",
+  "Kernel OverlayFS needs a Steam launch option. Open Mods and choose “Add to Steam launch options” before playing.": "内核 OverlayFS 需要 Steam 启动选项。请在游玩前打开模组，选择“添加到 Steam 启动选项”。",
+  "Mods are already in use for this game.": "此游戏的模组已在使用中。",
+  "This store client cannot inherit a private kernel mount. Choose a FUSE backend in Mods → Game.": "此商店客户端无法继承私有内核挂载。请在模组 → 游戏中选择 FUSE 后端。",
+  "Uses a private Linux mount for the game. Steam games need a Heronite launch option.": "为游戏使用私有 Linux 挂载。Steam 游戏需要添加 Heronite 启动选项。",
+  "The enabled mods need {value} when Steam starts this game. Add it to the game's Steam launch options here.": "Steam 启动此游戏时，已启用的模组需要 {value}。请在此处将其添加到游戏的 Steam 启动选项中。"
 }

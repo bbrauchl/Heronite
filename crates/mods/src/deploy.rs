@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 use heronite_data::temps::write_atomic;
 use heronite_i18n::tr;
 
+#[cfg(target_os = "linux")]
+pub mod kernel;
 mod projection;
 
 use crate::deployment::Planner;
@@ -30,11 +32,29 @@ pub struct Mount {
     game_dir: PathBuf,
     mods_root: PathBuf,
     layer_dir: PathBuf,
-    fusermount_bin: PathBuf,
+    lifetime: Lifetime,
     done: bool,
 }
 
+#[derive(Debug)]
+enum Lifetime {
+    Fuse(PathBuf),
+    #[cfg(target_os = "linux")]
+    Kernel {
+        _lease: fs::File,
+    },
+}
+
 impl Mount {
+    /// Private mounts must be entered by the actual game process.
+    pub fn launch_layers(&self) -> Option<&Path> {
+        match self.lifetime {
+            Lifetime::Fuse(_) => None,
+            #[cfg(target_os = "linux")]
+            Lifetime::Kernel { .. } => Some(&self.layer_dir),
+        }
+    }
+
     pub fn game_dir(&self) -> &Path {
         &self.game_dir
     }
@@ -49,7 +69,11 @@ impl Mount {
             return true;
         }
         self.done = true;
-        let gone = unmount_dir(&self.fusermount_bin, &self.game_dir);
+        let gone = match &self.lifetime {
+            Lifetime::Fuse(bin) => unmount_dir(bin, &self.game_dir),
+            #[cfg(target_os = "linux")]
+            Lifetime::Kernel { .. } => true, // The kernel drops the namespace with the last process.
+        };
         if gone {
             record_remove(&self.mods_root, &self.game_dir);
             if let Err(e) = remove_layers(&self.layer_dir) {
@@ -97,6 +121,10 @@ pub(crate) fn mount_planned(
     let mods_root = dirs.root().parent().map(Path::to_path_buf).unwrap_or_else(|| dirs.root().to_path_buf());
 
     // A mount left by a crash makes the folder unreadable until it is removed.
+    #[cfg(target_os = "linux")]
+    if kernel::active(&dirs.layers()).map_err(|e| e.to_string())? {
+        return Err(tr!("Mods are already in use for this game.").to_string());
+    }
     if is_overlay_at(game_dir) {
         log::warn!("mods: {} is still mounted from before; unmounting it", game_dir.display());
         if !unmount_dir(&fusermount()?, game_dir) {
@@ -114,17 +142,26 @@ pub(crate) fn mount_planned(
     let result: Result<_, String> = (|| {
         let (layer_dir, count) = prepare_layers(dirs, &game, layers, planner, outputs, backend)?;
         log::info!("mods: mounting {} layers as {} over {} with {}", layers.len(), count, game.display(), backend.label());
-        let fusermount_bin = fusermount()?;
-        start_overlay(overlay_bin, &fusermount_bin, dirs, &layer_dir, &game, &options(count, backend))?;
-        Ok((layer_dir, fusermount_bin))
+        let lifetime = match backend {
+            #[cfg(target_os = "linux")]
+            DeploymentBackend::KernelOverlayfs => Lifetime::Kernel { _lease: kernel::prepare(&layer_dir)? },
+            #[cfg(not(target_os = "linux"))]
+            DeploymentBackend::KernelOverlayfs => return Err("Kernel OverlayFS requires Linux".into()),
+            _ => {
+                let bin = fusermount()?;
+                start_overlay(overlay_bin, &bin, dirs, &layer_dir, &game, &options(count, backend))?;
+                Lifetime::Fuse(bin)
+            }
+        };
+        Ok((layer_dir, lifetime))
     })();
     if result.is_err() && !is_overlay_at(&game) {
         // A failed projection or launch may have left large fallback copies.
         let _ = remove_layers(&dirs.layers());
     }
-    let (layer_dir, fusermount_bin) = result?;
+    let (layer_dir, lifetime) = result?;
     record_add(&mods_root, &game);
-    Ok(Mount { game_dir: game, mods_root, layer_dir, fusermount_bin, done: false })
+    Ok(Mount { game_dir: game, mods_root, layer_dir, lifetime, done: false })
 }
 
 fn start_overlay(
@@ -168,6 +205,14 @@ fn options(count: usize, backend: DeploymentBackend) -> String {
 }
 
 fn remove_layers(dir: &Path) -> std::io::Result<()> {
+    // The kernel's private mode-000 work directory can retain a spare
+    // whiteout after a deletion. Give only its owner access for removal.
+    use std::os::unix::fs::PermissionsExt;
+    let work = dir.join("kernel-work");
+    let inner = work.join("work");
+    if !dir.is_symlink() && !work.is_symlink() && inner.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        fs::set_permissions(inner, fs::Permissions::from_mode(0o700))?;
+    }
     remove_any(dir)
 }
 
@@ -189,7 +234,7 @@ fn prepare_layers(
     }
     let link = |target: &Path, name: &str| std::os::unix::fs::symlink(target, dir.join(name)).map_err(err);
     let count = match backend {
-        DeploymentBackend::ConsolidatedFuseOverlayfs | DeploymentBackend::ConsolidatedStaticNlink => {
+        DeploymentBackend::ConsolidatedFuseOverlayfs | DeploymentBackend::ConsolidatedStaticNlink | DeploymentBackend::KernelOverlayfs => {
             let mut tree = projection::Tree::default();
             for (i, layer) in layers.iter().enumerate() {
                 tree.add_layer(i, layer, renames.get(&i)).map_err(err)?;

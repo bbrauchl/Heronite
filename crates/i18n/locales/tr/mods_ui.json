@@ -1,5 +1,4 @@
 {
-  "This game starts through Steam, so Heronite cannot set {value} itself. Add it to the game's launch options in Steam.": "Bu oyun Steam üzerinden başlatıldığı için Heronite {value} değerini doğrudan ayarlayamaz. Değeri Steam’deki başlatma seçeneklerine ekleyin.",
   "+{n} dependencies": "+{n} bağımlılık",
   "+{n} dependency": "+{n} bağımlılık",
   "A folder inside the game folder. Blank uses the default.": "Oyun klasörünün içindeki bir klasör. Boş bırakılırsa varsayılan klasör kullanılır.",
