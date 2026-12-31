@@ -1,5 +1,7 @@
 //! Native game-specific deployment and compatibility checks.
+pub(crate) mod game_build;
 pub mod loose;
+pub(crate) mod pak_index;
 pub(crate) mod paks;
 
 /// FMM titles supported by this integration. Keep detection tied to a game

@@ -9,5 +9,15 @@
   "Loose File Loader is off": "Loose File Loader desativado",
   "No free PAK number for {file}": "Não há número de PAK disponível para {file}",
   "REFramework not detected": "REFramework não detectado",
-  "The PAK file {file} is empty": "O arquivo PAK {file} está vazio"
+  "The PAK file {file} is empty": "O arquivo PAK {file} está vazio",
+  "Game files changed since the last modded launch. Check that your mods and loader support the current game version.": "Os arquivos do jogo mudaram desde a última execução com mods. Verifique se os mods e o carregador são compatíveis com a versão atual.",
+  "{name} — Could not read {file}. Check the file permissions.": "{name} — Não foi possível ler {file}. Verifique as permissões do arquivo.",
+  "{name} — {file} contains no assets. Check the download.": "{name} — {file} não contém recursos. Verifique o download.",
+  "{name} — {file} exceeded the PAK scan limit. Its conflicts could not be checked.": "{name} — {file} excedeu o limite de análise de PAKs. Não foi possível verificar conflitos.",
+  "{name} — {file} is damaged or is not an RE Engine PAK. Check the download.": "{name} — {file} está danificado ou não é um PAK do RE Engine. Verifique o download.",
+  "{name} — {file} uses PAK version {archive}. The game uses version {game}. Check that the mod matches this game build.": "{name} — {file} usa a versão {archive} do formato PAK. O jogo usa a versão {game}. Verifique se o mod é compatível com esta versão do jogo.",
+  "{name} — {file} uses a protected or unsupported PAK index. Its conflicts could not be checked.": "{name} — O índice PAK de {file} é protegido ou incompatível. Não foi possível verificar conflitos.",
+  "{name} — {winner} overrides assets in {other} within the same mod.": "{name} — {winner} substitui recursos de {other} no mesmo mod.",
+  "{packed} ({file}) and {other} both supply {path}. The loader determines which copy wins.": "{packed} ({file}) e {other} fornecem {path}. O carregador determina qual cópia será usada.",
+  "{packed} ({file}) and {other} share {n} loose files, including {path}. The loader determines which copy wins.": "{packed} ({file}) e {other} têm {n} arquivos avulsos em comum, incluindo {path}. O carregador determina qual cópia será usada."
 }

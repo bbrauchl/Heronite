@@ -9,5 +9,15 @@
   "Loose File Loader is off": "Loose File Loader kapalı",
   "No free PAK number for {file}": "{file} için boş PAK numarası yok",
   "REFramework not detected": "REFramework algılanmadı",
-  "The PAK file {file} is empty": "{file} PAK dosyası boş"
+  "The PAK file {file} is empty": "{file} PAK dosyası boş",
+  "Game files changed since the last modded launch. Check that your mods and loader support the current game version.": "Son modlu başlatmadan bu yana oyun dosyaları değişti. Modların ve yükleyicinin güncel oyun sürümünü desteklediğini kontrol edin.",
+  "{name} — Could not read {file}. Check the file permissions.": "{name} — {file} okunamadı. Dosya izinlerini kontrol edin.",
+  "{name} — {file} contains no assets. Check the download.": "{name} — {file} kaynak içermiyor. İndirdiğiniz dosyayı kontrol edin.",
+  "{name} — {file} exceeded the PAK scan limit. Its conflicts could not be checked.": "{name} — {file} PAK tarama sınırını aştı. Çakışmalar kontrol edilemedi.",
+  "{name} — {file} is damaged or is not an RE Engine PAK. Check the download.": "{name} — {file} bozuk veya bir RE Engine PAK dosyası değil. İndirdiğiniz dosyayı kontrol edin.",
+  "{name} — {file} uses PAK version {archive}. The game uses version {game}. Check that the mod matches this game build.": "{name} — {file} PAK sürümü {archive} kullanıyor. Oyun ise {game} sürümünü kullanıyor. Modun bu oyun sürümüne uygunluğunu kontrol edin.",
+  "{name} — {file} uses a protected or unsupported PAK index. Its conflicts could not be checked.": "{name} — {file} için PAK dizini korumalı veya desteklenmiyor. Çakışmalar kontrol edilemedi.",
+  "{name} — {winner} overrides assets in {other} within the same mod.": "{name} — {winner} aynı moddaki {other} kaynaklarının üzerine yazıyor.",
+  "{packed} ({file}) and {other} both supply {path}. The loader determines which copy wins.": "{packed} ({file}) ve {other} aynı {path} dosyasını sağlıyor. Hangi kopyanın kullanılacağını yükleyici belirler.",
+  "{packed} ({file}) and {other} share {n} loose files, including {path}. The loader determines which copy wins.": "{packed} ({file}) ve {other} modlarında {path} dahil {n} ortak paketlenmemiş dosya var. Hangi kopyanın kullanılacağını yükleyici belirler."
 }

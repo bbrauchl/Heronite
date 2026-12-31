@@ -46,6 +46,9 @@ game root. For example, Wilds sub-patch 015 is followed by
 `re_chunk_000.pak.sub_000.pak.patch_016.pak`. Heronite creates no dummy
 patches and leaves REFramework's settings untouched.
 
+PAK conflicts use shared asset IDs.
+The details show the competing archives when asset paths are unavailable.
+
 ## Provider boundary
 
 - [Mod providers](extension/mod-providers.md) describe options and layers

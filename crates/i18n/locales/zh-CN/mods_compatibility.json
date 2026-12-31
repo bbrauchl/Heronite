@@ -9,5 +9,15 @@
   "Loose File Loader is off": "Loose File Loader 已关闭",
   "No free PAK number for {file}": "没有可供 {file} 使用的 PAK 编号",
   "REFramework not detected": "未检测到 REFramework",
-  "The PAK file {file} is empty": "PAK 文件 {file} 为空"
+  "The PAK file {file} is empty": "PAK 文件 {file} 为空",
+  "Game files changed since the last modded launch. Check that your mods and loader support the current game version.": "自上次启用模组启动以来，游戏文件已有变化。请检查模组和加载器是否支持当前游戏版本。",
+  "{name} — Could not read {file}. Check the file permissions.": "{name} — 无法读取 {file}。请检查文件权限。",
+  "{name} — {file} contains no assets. Check the download.": "{name} — {file} 不含任何资源。请检查下载的文件。",
+  "{name} — {file} exceeded the PAK scan limit. Its conflicts could not be checked.": "{name} — {file} 超出 PAK 扫描上限，无法检查冲突。",
+  "{name} — {file} is damaged or is not an RE Engine PAK. Check the download.": "{name} — {file} 已损坏或并非 RE Engine 的 PAK 文件。请检查下载的文件。",
+  "{name} — {file} uses PAK version {archive}. The game uses version {game}. Check that the mod matches this game build.": "{name} — {file} 使用 PAK 版本 {archive}，而游戏使用版本 {game}。请确认模组适用于此游戏版本。",
+  "{name} — {file} uses a protected or unsupported PAK index. Its conflicts could not be checked.": "{name} — {file} 的 PAK 索引受保护或不受支持，无法检查冲突。",
+  "{name} — {winner} overrides assets in {other} within the same mod.": "{name} — 同一模组中的 {winner} 会覆盖 {other} 中的资源。",
+  "{packed} ({file}) and {other} both supply {path}. The loader determines which copy wins.": "{packed} ({file}) 和 {other} 都提供了 {path}。加载器决定使用哪个副本。",
+  "{packed} ({file}) and {other} share {n} loose files, including {path}. The loader determines which copy wins.": "{packed} ({file}) 和 {other} 有 {n} 个相同的散装文件，包括 {path}。加载器决定使用哪个副本。"
 }
