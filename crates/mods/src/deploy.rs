@@ -15,6 +15,9 @@ use heronite_i18n::tr;
 use crate::fsutil::remove_any;
 use crate::paths::{GameDirs, ModsRoot};
 use crate::tool;
+use crate::DeploymentBackend;
+
+mod projection;
 
 const MOUNT_WAIT: Duration = Duration::from_secs(5);
 const BUSY_RETRY: Duration = Duration::from_millis(250);
@@ -26,6 +29,7 @@ const FSTYPE_PREFIX: &str = "fuse.fuse-overlayfs";
 pub struct Mount {
     game_dir: PathBuf,
     mods_root: PathBuf,
+    layer_dir: PathBuf,
     fusermount: PathBuf,
     done: bool,
 }
@@ -48,6 +52,7 @@ impl Mount {
         let gone = unmount_dir(&self.fusermount, &self.game_dir);
         if gone {
             record_remove(&self.mods_root, &self.game_dir);
+            discard_layers(&self.layer_dir);
         }
         gone
     }
@@ -62,6 +67,17 @@ impl Drop for Mount {
 /// Mounts `layers` (mod folders, lowest priority first) over `game_dir`; what
 /// the game writes lands in `dirs.overwrite()`.
 pub fn mount(overlay_bin: &Path, dirs: &GameDirs, game_dir: &Path, layers: &[PathBuf]) -> Result<Mount, String> {
+    mount_with_backend(overlay_bin, dirs, game_dir, layers, DeploymentBackend::default())
+}
+
+/// Mount an already resolved layer list with the selected Linux backend.
+pub fn mount_with_backend(
+    overlay_bin: &Path,
+    dirs: &GameDirs,
+    game_dir: &Path,
+    layers: &[PathBuf],
+    backend: DeploymentBackend,
+) -> Result<Mount, String> {
     let fusermount =
         tool::fusermount().ok_or_else(|| tr!("Heronite needs FUSE (fusermount3) to apply mods. Install the fuse3 package.").to_string())?;
     let mods_root = dirs.root().parent().map(Path::to_path_buf).unwrap_or_else(|| dirs.root().to_path_buf());
@@ -81,16 +97,42 @@ pub fn mount(overlay_bin: &Path, dirs: &GameDirs, game_dir: &Path, layers: &[Pat
     fs::create_dir_all(dirs.root()).map_err(|e| format!("{}: {e}", dirs.root().display()))?;
     check_places(&game, &dirs.root().canonicalize().map_err(|e| e.to_string())?)?;
 
-    let layer_dir = prepare_layers(dirs, &game, layers)?;
+    let layer_dir = dirs.layers();
+    let result = prepare_layers(dirs, &game, layers, backend).and_then(|count| {
+        log::info!("mods: mounting {} mods as {} layers over {} with {}", layers.len(), count, game.display(), backend.label());
+        start_overlay(overlay_bin, &fusermount, dirs, &layer_dir, &game, &options(count, backend))
+    });
+    if let Err(error) = result {
+        if !is_overlay_at(&game) {
+            discard_layers(&layer_dir);
+        }
+        return Err(error);
+    }
+    record_add(&mods_root, &game);
+    Ok(Mount { game_dir: game, mods_root, layer_dir, fusermount, done: false })
+}
+
+fn discard_layers(dir: &Path) {
+    if let Err(e) = remove_any(dir) {
+        log::warn!("mods: could not release {}: {e}", dir.display());
+    }
+}
+
+fn start_overlay(
+    overlay_bin: &Path,
+    fusermount: &Path,
+    dirs: &GameDirs,
+    layer_dir: &Path,
+    game: &Path,
+    options: &str,
+) -> Result<(), String> {
     let log_file = dirs.root().join(".mount.log");
     let stderr = fs::File::create(&log_file).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
-    let options = options(layers.len());
-    log::info!("mods: mounting {} layers over {}", layers.len(), game.display());
     let status = Command::new(overlay_bin)
-        .current_dir(&layer_dir)
+        .current_dir(layer_dir)
         .arg("-o")
-        .arg(&options)
-        .arg(&game)
+        .arg(options)
+        .arg(game)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(stderr)
@@ -101,22 +143,22 @@ pub fn mount(overlay_bin: &Path, dirs: &GameDirs, game_dir: &Path, layers: &[Pat
     if !status.success() {
         return Err(tr!("fuse-overlayfs failed: {error}", error = first_lines(&said, status.code())));
     }
-    if !wait_until(|| is_overlay_at(&game)) {
-        let _ = unmount_dir(&fusermount, &game);
+    if !wait_until(|| is_overlay_at(game)) {
+        let _ = unmount_dir(fusermount, game);
         return Err(tr!("fuse-overlayfs did not mount {path}: {error}", path = game.display(), error = first_lines(&said, None)));
     }
-    record_add(&mods_root, &game);
-    Ok(Mount { game_dir: game, mods_root, fusermount, done: false })
+    Ok(())
 }
 
-fn options(count: usize) -> String {
+fn options(count: usize, backend: DeploymentBackend) -> String {
     let lower: Vec<String> = (0..count).rev().map(|i| format!("{i:03}")).chain(std::iter::once("game".to_string())).collect();
     // SAFETY: getuid and getgid cannot fail.
     let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
-    format!("lowerdir={},upperdir=upper,workdir=work,squash_to_uid={uid},squash_to_gid={gid}", lower.join(":"))
+    let extra = if backend == DeploymentBackend::ConsolidatedStaticNlink { ",static_nlink" } else { "" };
+    format!("lowerdir={},upperdir=upper,workdir=work,squash_to_uid={uid},squash_to_gid={gid}{extra}", lower.join(":"))
 }
 
-fn prepare_layers(dirs: &GameDirs, game: &Path, layers: &[PathBuf]) -> Result<PathBuf, String> {
+fn prepare_layers(dirs: &GameDirs, game: &Path, layers: &[PathBuf], backend: DeploymentBackend) -> Result<usize, String> {
     let dir = dirs.layers();
     let err = |e: std::io::Error| format!("{}: {e}", dir.display());
     remove_any(&dir).map_err(err)?;
@@ -125,13 +167,22 @@ fn prepare_layers(dirs: &GameDirs, game: &Path, layers: &[PathBuf]) -> Result<Pa
         fs::create_dir_all(&p).map_err(|e| format!("{}: {e}", p.display()))?;
     }
     let link = |target: &Path, name: &str| std::os::unix::fs::symlink(target, dir.join(name)).map_err(err);
-    for (i, layer) in layers.iter().enumerate() {
-        link(layer, &format!("{i:03}"))?;
-    }
+    let count = match backend {
+        DeploymentBackend::FuseOverlayfs => {
+            for (i, layer) in layers.iter().enumerate() {
+                link(layer, &format!("{i:03}"))?;
+            }
+            layers.len()
+        }
+        DeploymentBackend::ConsolidatedFuseOverlayfs | DeploymentBackend::ConsolidatedStaticNlink => {
+            projection::consolidate(layers, &dir.join("000")).map_err(err)?;
+            1
+        }
+    };
     link(game, "game")?;
     link(&dirs.overwrite(), "upper")?;
     link(&dirs.work(), "work")?;
-    Ok(dir)
+    Ok(count)
 }
 
 /// Refuses folders the overlay must never cover.
@@ -274,10 +325,23 @@ pub fn unmount_ours(root: &ModsRoot, dir: &Path) -> bool {
     let gone = unmount_dir(&fusermount, dir);
     if gone {
         let canonical = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        discard_recovered_layers(root, &canonical);
         record_remove(root.path(), &canonical);
         record_remove(root.path(), dir);
     }
     gone
+}
+
+/// After a restart only the game path is recorded. The game link in
+/// our scratch folder identifies the corresponding set of temporary files.
+fn discard_recovered_layers(root: &ModsRoot, game: &Path) {
+    let Ok(entries) = fs::read_dir(root.path()) else { return };
+    for entry in entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())) {
+        let layers = entry.path().join(".layers");
+        if fs::read_link(layers.join("game")).is_ok_and(|target| target == game) {
+            discard_layers(&layers);
+        }
+    }
 }
 
 /// Every `fuse-overlayfs` mount point of the session.
@@ -336,6 +400,7 @@ pub fn cleanup_stale(root: &ModsRoot, keep: &[PathBuf]) {
     };
     for dir in records.iter().filter(|d| !keep.contains(d)) {
         if !is_overlay_at(dir) || unmount_dir(&fusermount, dir) {
+            discard_recovered_layers(root, dir);
             record_remove(root.path(), dir);
         }
     }
@@ -390,6 +455,85 @@ garbage";
     }
 
     #[test]
+    fn consolidation_merges_directories_and_replaces_files_without_following_links() {
+        use std::os::unix::fs::{symlink, MetadataExt};
+        let t = tempfile::tempdir().unwrap();
+        let dirs = ModsRoot::at(t.path().join("mods")).game("g");
+        let game = t.path().join("game");
+        let a = dirs.mod_dir("a");
+        let b = dirs.mod_dir("b");
+        put(a.join("folder/a"), "a");
+        put(a.join("folder/duplicate"), "old");
+        put(a.join("a-dir/child"), "hidden");
+        put(a.join("a-file"), "old");
+        symlink(&game, a.join("link")).unwrap();
+        put(b.join("link/new"), "local");
+        put(b.join("folder/duplicate"), "new");
+        put(b.join("a-dir"), "file");
+        put(b.join("a-file/child"), "child");
+        fs::create_dir(b.join("empty")).unwrap();
+        let prepare = |layers: &[PathBuf]| {
+            assert_eq!(prepare_layers(&dirs, &game, layers, DeploymentBackend::ConsolidatedFuseOverlayfs).unwrap(), 1);
+            dirs.layers().join("000")
+        };
+        let out = prepare(&[a.clone(), b.clone()]);
+        assert!(out.join("empty").is_dir());
+        assert!(out.join("folder/a").is_file());
+        assert_eq!(fs::read_to_string(out.join("folder/duplicate")).unwrap(), "new");
+        assert_eq!(fs::metadata(out.join("folder/duplicate")).unwrap().ino(), fs::metadata(b.join("folder/duplicate")).unwrap().ino());
+        assert_eq!(fs::read_to_string(out.join("a-dir")).unwrap(), "file");
+        assert!(out.join("a-file/child").is_file());
+        assert!(out.join("link/new").is_file());
+        assert!(!game.exists());
+        let out = prepare(std::slice::from_ref(&a));
+        assert!(!out.join("empty").exists());
+        assert_eq!(fs::read_to_string(out.join("folder/duplicate")).unwrap(), "old");
+        assert_eq!(fs::read_link(out.join("link")).unwrap(), game);
+    }
+
+    #[test]
+    fn recovered_mount_discards_only_its_own_projection() {
+        let t = tempfile::tempdir().unwrap();
+        let root = ModsRoot::at(t.path().join("mods"));
+        let game = t.path().join("game");
+        let other = t.path().join("other");
+        for (id, target) in [("one", &game), ("two", &other)] {
+            let dirs = root.game(id);
+            put(dirs.mod_dir("a").join("test"), id);
+            prepare_layers(&dirs, target, &[dirs.mod_dir("a")], DeploymentBackend::ConsolidatedFuseOverlayfs).unwrap();
+        }
+        discard_recovered_layers(&root, &game);
+        assert!(!root.game("one").layers().exists());
+        assert_eq!(fs::read_to_string(root.game("one").mod_dir("a").join("test")).unwrap(), "one");
+        assert!(root.game("two").layers().join("000/test").is_file());
+    }
+
+    #[test]
+    fn failed_mount_removes_consolidated_files() {
+        let Some(_) = tool::fusermount() else { return };
+        let t = tempfile::tempdir().unwrap();
+        let root = ModsRoot::at(t.path().join("mods"));
+        let dirs = root.game("g");
+        let game = t.path().join("game");
+        fs::create_dir(&game).unwrap();
+        put(dirs.mod_dir("a").join("test"), "a");
+        let bin = t.path().join("missing-overlay");
+        assert!(mount_with_backend(&bin, &dirs, &game, &[dirs.mod_dir("a")], DeploymentBackend::ConsolidatedStaticNlink).is_err());
+        assert!(!dirs.layers().exists());
+        assert!(dirs.mod_dir("a").join("test").is_file());
+        assert!(read_records(root.path()).is_empty());
+    }
+
+    #[test]
+    fn static_link_counts_are_opt_in_per_mount() {
+        assert!(options(3, DeploymentBackend::FuseOverlayfs).starts_with("lowerdir=002:001:000:game,"));
+        let opts = options(1, DeploymentBackend::ConsolidatedStaticNlink);
+        assert!(opts.starts_with("lowerdir=000:game,"));
+        assert!(opts.ends_with(",static_nlink"));
+        assert!(!options(1, DeploymentBackend::ConsolidatedFuseOverlayfs).contains("static_nlink"));
+    }
+
+    #[test]
     fn mounts_layers_over_the_game_and_leaves_it_alone() {
         let Some(bin) = overlay() else { return };
         let t = tempfile::tempdir().unwrap();
@@ -403,7 +547,19 @@ garbage";
         put(dirs.mod_dir("a").join("c.txt"), "A");
         put(dirs.mod_dir("b").join("a.txt"), "B");
 
-        let m = mount(&bin, &dirs, &game, &[dirs.mod_dir("a"), dirs.mod_dir("b")]).unwrap();
+        let layers = [dirs.mod_dir("a"), dirs.mod_dir("b")];
+        let m = mount_with_backend(&bin, &dirs, &game, &layers, DeploymentBackend::FuseOverlayfs).unwrap();
+        assert_eq!(fs::read_to_string(game.join("a.txt")).unwrap(), "B");
+        put(game.join("persistent.txt"), "survives");
+        assert!(m.unmount());
+        let m = mount_with_backend(&bin, &dirs, &game, &layers, DeploymentBackend::ConsolidatedFuseOverlayfs).unwrap();
+        assert_eq!(fs::read_to_string(game.join("a.txt")).unwrap(), "B");
+        assert_eq!(fs::read_to_string(game.join("persistent.txt")).unwrap(), "survives");
+        assert!(m.unmount());
+        let m = mount_with_backend(&bin, &dirs, &game, &layers, DeploymentBackend::ConsolidatedStaticNlink).unwrap();
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(fs::metadata(game.join("Data")).unwrap().nlink(), 1);
+        assert_eq!(fs::read_to_string(game.join("persistent.txt")).unwrap(), "survives");
         assert!(is_mounted(&game));
         assert_eq!(overlay_mounts().iter().filter(|p| p.as_path() == m.game_dir()).count(), 1);
         let read = |n: &str| fs::read_to_string(game.join(n)).unwrap();
@@ -411,6 +567,7 @@ garbage";
         assert_eq!(read("Data/old.txt"), "game");
 
         put(game.join("new.txt"), "written");
+        fs::write(game.join("a.txt"), "changed mod").unwrap();
         fs::write(game.join("b.txt"), "changed").unwrap();
         fs::remove_file(game.join("Data/old.txt")).unwrap();
         assert!(m.unmount());
@@ -421,6 +578,12 @@ garbage";
         assert!(!game.join("new.txt").exists());
         assert_eq!(fs::read_to_string(dirs.overwrite().join("new.txt")).unwrap(), "written");
         assert_eq!(fs::read_to_string(dirs.overwrite().join("b.txt")).unwrap(), "changed");
+        assert_eq!(fs::read_to_string(dirs.mod_dir("b").join("a.txt")).unwrap(), "B");
+        assert!(!dirs.layers().exists());
+        let m = mount_with_backend(&bin, &dirs, &game, &layers, DeploymentBackend::FuseOverlayfs).unwrap();
+        assert_eq!(read("a.txt"), "changed mod");
+        assert!(!game.join("Data/old.txt").exists());
+        assert!(m.unmount());
         assert!(read_records(root.path()).is_empty());
     }
 }

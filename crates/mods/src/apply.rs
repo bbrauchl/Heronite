@@ -152,8 +152,8 @@ pub fn apply(req: &ApplyRequest, progress: &mut dyn FnMut(Progress), cancel: &At
     }
     #[cfg(not(windows))]
     let (deployment, how) = {
-        let mount = crate::deploy::mount(&overlay, &dirs, req.game_dir, &layers).map_err(failed)?;
-        let how = format!("mounted over {} with fuse-overlayfs", mount.game_dir().display());
+        let mount = crate::deploy::mount_with_backend(&overlay, &dirs, req.game_dir, &layers, list.deployment_backend).map_err(failed)?;
+        let how = format!("mounted over {} with {}", mount.game_dir().display(), list.deployment_backend.label());
         (Deployment::Mount(mount), how)
     };
     #[cfg(windows)]
@@ -262,6 +262,7 @@ mod tests {
         put(dirs.mod_dir("a").join("Data/base.txt"), "mod");
         put(dirs.mod_dir("a").join("winhttp.dll"), "dll");
         let mut list = ModList::new("g", "Skyrim");
+        list.deployment_backend = crate::DeploymentBackend::ConsolidatedStaticNlink;
         list.mods.push(ModEntry {
             id: "a".into(),
             enabled: true,
@@ -281,6 +282,8 @@ mod tests {
         let applied = apply(&req, &mut |_| {}, &AtomicBool::new(false)).unwrap().unwrap();
         assert_eq!(applied.env, [("WINEDLLOVERRIDES".to_string(), "winhttp=n,b".to_string())]);
         assert!(applied.summary.starts_with("Mods: 1 of 1 enabled, mounted over "), "{}", applied.summary);
+        assert!(applied.summary.contains("consolidated + static_nlink"));
+        assert!(dirs.layers().join("000").symlink_metadata().unwrap().is_dir());
         assert!(applied.summary.contains("Plugins.txt: 1 plugins"), "{}", applied.summary);
         assert_eq!(fs::read_to_string(game.join("Data/base.txt")).unwrap(), "mod");
         assert!(game.join("Data/Mod.esp").exists() && game.join("winhttp.dll").exists());

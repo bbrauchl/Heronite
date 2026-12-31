@@ -240,6 +240,25 @@ mod tests {
     }
 
     #[test]
+    fn deployment_choice_is_per_game_and_older_lists_keep_separate_layers() {
+        use crate::DeploymentBackend::*;
+        let temp = tempfile::tempdir().unwrap();
+        let root = ModsRoot::at(temp.path());
+        let dirs = root.game("one");
+        let mut list: ModList = serde_json::from_str(r#"{"format":1,"gameKey":"one","mods":[{"id":"a","enabled":true}]}"#).unwrap();
+        assert_eq!(list.deployment_backend, FuseOverlayfs);
+        for backend in [ConsolidatedFuseOverlayfs, ConsolidatedStaticNlink, FuseOverlayfs] {
+            list.deployment_backend = backend;
+            save(&dirs, &list).unwrap();
+            assert_eq!(load(&dirs), list);
+        }
+        assert_eq!(load(&root.game("other")).deployment_backend, FuseOverlayfs);
+        let future: ModList = serde_json::from_str(r#"{"deploymentBackend":"other","mods":[{"id":"a"}]}"#).unwrap();
+        assert_eq!(future.deployment_backend, FuseOverlayfs);
+        assert!(future.get("a").is_some());
+    }
+
+    #[test]
     fn a_corrupt_file_is_kept_aside() {
         let t = tempfile::tempdir().unwrap();
         let dirs = ModsRoot::at(t.path()).game("g");

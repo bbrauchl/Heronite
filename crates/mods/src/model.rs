@@ -6,6 +6,28 @@ use serde::{Deserialize, Serialize};
 
 pub const FORMAT: u32 = 1;
 
+/// Linux deployment strategy, saved per game.
+/// Kept in the portable list so a Windows edit preserves the user's choice.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeploymentBackend {
+    ConsolidatedFuseOverlayfs,
+    ConsolidatedStaticNlink,
+    #[default]
+    #[serde(other)]
+    FuseOverlayfs,
+}
+
+impl DeploymentBackend {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::FuseOverlayfs => "fuse-overlayfs",
+            Self::ConsolidatedFuseOverlayfs => "consolidated fuse-overlayfs",
+            Self::ConsolidatedStaticNlink => "consolidated + static_nlink",
+        }
+    }
+}
+
 /// The mods of one game (`<mods root>/<game key>/mods.json`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -17,6 +39,7 @@ pub struct ModList {
     pub title: String,
     /// "Play with mods": false = the game starts vanilla, mods stay installed.
     pub active: bool,
+    pub deployment_backend: DeploymentBackend,
     /// Load order: later entries win a file over earlier ones.
     pub mods: Vec<ModEntry>,
     pub links: GameLinks,

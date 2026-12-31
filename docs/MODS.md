@@ -74,11 +74,24 @@ folder is missing, so a save does not silently open without that mod.
 
 ## Mounting
 
-On Linux, Heronite mounts the mod folders over the game with
-`fuse-overlayfs`. On Windows it places files in the game folder and keeps
-a journal for restoration. Both backends receive the same mod order.
-The game's own files and the writable `overwrite/` folder are managed
-separately from the mods.
+On Linux, choose **Game Settings → Mods → Game → Deployment backend**
+while the game is stopped. The choice is saved per game in `mods.json`.
+All three modes keep the same mod order and writable `overwrite/` folder.
+
+| Mode | How Heronite prepares the mount |
+| --- | --- |
+| fuse-overlayfs (default) | Uses one lower directory per enabled mod. This keeps preparation short for a few large mods. |
+| consolidated fuse-overlayfs | Combines the winning files in one temporary lower directory. This reduces the number of directories searched during play. |
+| consolidated + static_nlink | Uses the same combined tree and reports one link per directory to avoid counting subdirectories. Use ordinary consolidation if a game or tool relies on directory link counts. |
+
+Consolidation merges directories in load order. Later mods win at the
+same path. Heronite hard-links the winning files into `.layers/000` and
+copies them when hard links are unavailable. It removes the temporary
+tree after unmounting and rebuilds it at the next launch. The original
+mod folders stay separate. Switching modes requires no reinstall.
+
+On Windows, Heronite places files in the game folder and keeps a journal
+for restoration. It preserves the Linux setting when saving the list.
 
 ## Proposed extension boundary
 

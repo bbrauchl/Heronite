@@ -161,6 +161,11 @@ impl ModsService {
         self.recheck(game_key, cx);
     }
 
+    #[cfg(not(windows))]
+    pub(crate) fn set_deployment_backend(&mut self, game_key: &str, backend: heronite_mods::DeploymentBackend, cx: &mut Context<Self>) {
+        self.edit_list(game_key, false, |list| std::mem::replace(&mut list.deployment_backend, backend) != backend, cx);
+    }
+
     pub(super) fn edit_active(&mut self, game_key: &str, on: bool, cx: &mut Context<Self>) {
         let written = self.games.get(game_key).map(|g| g.overwrite).unwrap_or_default();
         let changed = self.edit_list(
