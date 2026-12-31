@@ -2,9 +2,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::render_support::Tip;
-use super::{Confirm, ModsDialog, RowMenu, Tab};
+use super::{Confirm, ModsPanel, RowMenu, Tab};
 
-impl ModsDialog {
+impl ModsPanel {
     pub(super) fn debug_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(spec) = crate::env::value("HERONITE_DEBUG_MODS") else { return };
         let Some(v) = self.snapshot(cx) else { return };
@@ -14,11 +14,6 @@ impl ModsDialog {
                 Some(("menu", n)) => {
                     if let Some((id, _)) = mod_at(n) {
                         self.menu = Some(RowMenu { id, at: point(px(3300.), px(330.)) });
-                    }
-                }
-                Some(("expand", n)) => {
-                    if let Some((id, _)) = mod_at(n) {
-                        self.expanded.insert(id);
                     }
                 }
                 Some(("rename", n)) => {
