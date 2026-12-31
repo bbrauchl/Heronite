@@ -82,8 +82,9 @@ separately from the mods.
 
 ## Proposed extension boundary
 
-Today the installers and site integrations are native. The following is a
-summary of the [mod provider API proposal](extension/mod-providers.md).
+Today the installers and site integrations are native. The
+[mod provider proposal](extension/mod-providers.md) covers installation
+and configuration of one mod.
 
 1. A provider declares the games and formats it supports. Heronite offers
    applicable providers for the selected game and installation input.
@@ -97,3 +98,9 @@ summary of the [mod provider API proposal](extension/mod-providers.md).
 A first-party folder and archive provider would exercise the smallest
 possible plan. A configurable provider such as Fluffy would test that the
 same boundary can support choices without changing the host's load order.
+
+The [deployment provider proposal](extension/deployment-providers.md)
+covers decisions that depend on the enabled order, such as numbering PAK
+files or generating a shared loader configuration. A single extension
+can offer both contributions. Heronite combines the results for each
+game before mounting or placing any files.
