@@ -129,3 +129,16 @@ fn markers_of_the_game_keep_its_tree_and_unwrap_around_it() {
     let c = tree(&["Some Patch/nativePC/common/a.mrl2"]);
     assert_eq!(auto_file(&c, &mhw, None), ["Some Patch/nativePC -> nativePC"]);
 }
+
+#[test]
+fn generic_wrappers_are_recognized_by_their_contents_or_version_pattern() {
+    let rise = profile("1446780");
+    let c = tree(&["CatLib/reframework/autorun/_CatLib/a.lua", "README.md"]);
+    assert_eq!(auto_file(&c, &rise, None), ["CatLib/reframework -> reframework"]);
+    let c = tree(&["CatLib/a.lua"]);
+    assert_eq!(auto_file(&c, &rise, None), ["CatLib -> CatLib"]);
+    let c = tree(&["CatLib-65-1-14/a.lua"]);
+    assert_eq!(auto_file(&c, &rise, None), ["CatLib-65-1-14/a.lua -> a.lua"]);
+    let c = tree(&["reframework/autorun/a.lua", "natives/STM/b.tex"]);
+    assert_eq!(map(&custom(c.path(), &rise, None, "Testing")), ["natives -> Testing/natives", "reframework -> Testing/reframework"]);
+}
