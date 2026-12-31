@@ -180,6 +180,9 @@ pub struct GameLinks {
     /// Folder (relative to the game folder) loose mod files go to, overriding
     /// the known-games table (`Data`, `BepInEx/plugins`, `Mods`).
     pub mod_root: Option<String>,
+    /// Manually selected game installation directory for mod deployment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

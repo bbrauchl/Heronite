@@ -4,6 +4,7 @@ mod debug;
 mod fixture;
 mod format;
 mod game_tab;
+mod placement;
 mod render_browse;
 mod render_game;
 mod render_jobs;
@@ -131,6 +132,7 @@ pub struct ModsPanel {
     images: Entity<DialogImages>,
     tab: Tab,
     running: bool,
+    placement: Option<placement::Placement>,
     menu: Option<RowMenu>,
     rename: Option<Rename>,
     confirm: Option<Confirm>,
@@ -181,6 +183,7 @@ impl ModsPanel {
             images,
             tab,
             running,
+            placement: None,
             menu: None,
             rename: None,
             confirm: None,
@@ -209,7 +212,8 @@ impl ModsPanel {
 
     /// Esc closes what is open inside the drawer first. True when it did.
     pub fn on_escape(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let used = self.menu.take().is_some()
+        let used = self.placement.take().is_some()
+            || self.menu.take().is_some()
             || self.rename.take().is_some()
             || self.confirm.take().is_some()
             || self.naming_overwrite.take().is_some();
@@ -324,7 +328,13 @@ impl ModsPanel {
             .min_h(px((vh - 320.).max(200.)))
             .rounded(px(theme::r_card()))
             .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(theme::accent_wash()).border_1().border_color(theme::accent_wash_border()))
-            .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, _, cx| this.install_paths(paths.paths().to_vec(), cx)))
+            .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                if let [path] = paths.paths() {
+                    this.add_picked_mod(path.clone(), window, cx);
+                } else {
+                    this.install_paths(paths.paths().to_vec(), cx);
+                }
+            }))
             .child(body);
 
         let footer = (self.tab == Tab::Installed).then(|| self.render_footer(view.as_ref(), cx).into_any_element());
@@ -337,7 +347,7 @@ impl ModsPanel {
             let header = div().flex().flex_col().child(div().px(px(20.)).pt(px(10.)).child(status)).child(drawer_bar(tab_bar));
             (Some(header.into_any_element()), body.into_any_element(), footer)
         };
-        let overlay = view.as_ref().and_then(|v| self.render_row_menu(v, cx));
+        let overlay = self.placement_dialog(window, cx).or_else(|| view.as_ref().and_then(|v| self.render_row_menu(v, cx)));
         Parts { header, body, footer, overlay }
     }
 
