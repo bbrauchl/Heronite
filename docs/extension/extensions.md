@@ -87,6 +87,7 @@ access" badge. Ask only for what you use.
 | `[permissions.network]` | `hosts = ["api.example.org", "*.example.org"]`, `rate = "2/s"`, `cookies`, `local = { origins_from = ["serverUrl"], tls = "pin-first-use" }` |
 | `[permissions.files]` | `pick = [{ id, kind = "file"\|"folder", access = "read"\|"read-write"\|"read+trash", purpose, grant = "self"\|"parent" }]`, `export` |
 | `[permissions.library]` | `read = ["games","playtime","activity","art","notes","paths","hidden","emulators"]`, `write = ["status","categories","metadata","favourite","rating","notes","achievements","unlocks","playtime","art","hidden","structure"]` (`"hidden"` only with `read = ["hidden"]`, and Sensitive access; `"unlocks"` only with `"achievements"`, see [A live source of achievements](#a-live-source-of-achievements); `"structure"`: the categories, smart categories and statuses themselves), `create = ["sideload"]`, `store`, `remove` (`app.removeGame`) |
+| `[permissions.mod_provider]` | [Define mod installation and configuration](mod-providers.md) for specified games. Sensitive access. |
 | `[permissions.launch]` | `observe`, `hook`, `veto`, `control` |
 | `[permissions.auth]` | `web_login = [{ id, start, done, session_for }]`, `secrets`, `oauth` |
 | `[permissions.images]` | `render`, `palette` |
@@ -948,6 +949,7 @@ export async function onEvent({ name, payload }, ctx) {
 | `onCommand({ command, args })` | a command, menu item or button contributed in the manifest |
 | `onSurface({ surface, phase, props, state, msg })` | drawing a surface (see below) |
 | `onEvent({ name, payload })` | every event in `[activation] on` (`event:game.started`, ...) |
+| `onModInstall({ api, name, entries, game })` | [Map files and describe optional components](mod-providers.md) |
 | `onBeforeLaunch({ game, key })` | `launch.hook` / `launch.veto`: answer `{ env }` or `{ cancel, reason }` |
 | `onSearch({ search, query })` | a search of its own in the command palette (`[[contributes.search]]`): answer `{ items }` |
 | `backgroundTick(payload)` | `[permissions.background]`: on its `every` schedule with no payload (`null`), and with `playing`, while a game runs, `{ reason: "playing", playing: ["<game key>", ...] }` |
@@ -2630,7 +2632,7 @@ network are not counted in it, only the work in between.
 | `onSurface` (dialogs, pages, widgets, overlays) | 50 ms | 120 s |
 | `onCommand` (commands, menu items, settings buttons) | 500 ms | 30 s |
 | `onSearch` (a search in the command palette) | 500 ms | 5 s |
-| `onEvent` | 500 ms | 3 s |
+| `onEvent`, `onModInstall` | 500 ms | 3 s |
 | `onBeforeLaunch` | 500 ms | 3 s (6 s for all extensions together) |
 | `backgroundTick` (also the one while a game runs) | 500 ms | 300 s |
 | The handler of a `startJob` effect | 500 ms | 300 s |

@@ -100,6 +100,7 @@ impl Work {
 /// Everything a job thread needs; cheap to clone.
 #[derive(Clone)]
 pub(super) struct JobEnv {
+    pub extensions: Option<Arc<heronite_ext::ExtManager>>,
     pub id: u64,
     pub key: String,
     pub tx: UnboundedSender<Msg>,
@@ -380,6 +381,7 @@ impl ModsService {
         let cancel = Arc::new(AtomicBool::new(false));
         self.work.cancels.insert(id, cancel.clone());
         let env = JobEnv {
+            extensions: crate::services::extensions::extensions_started(cx).and_then(|s| s.read(cx).manager().cloned()),
             id,
             key: game_key.to_string(),
             tx: self.work.tx.clone(),

@@ -123,6 +123,7 @@ pub fn capabilities() -> Value {
         .collect();
     json!({
         "api": crate::API_VERSION,
+        "modProvider": {"api":1, "handler":"onModInstall", "plans":["files","components"], "metadataFiles":8, "gameMatch":true},
         "hui": crate::HUI_VERSION,
         "operations": crate::ops::OPS, "gestureOperations": gesture_ops,
         "desktopPermission": "ui.desktop",
