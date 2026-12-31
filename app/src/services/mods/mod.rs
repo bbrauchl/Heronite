@@ -286,7 +286,7 @@ impl ModsService {
     /// Number of mods and of enabled mods of a game whose list is loaded (the Focus panel's row; `None` = not loaded or no mods).
     pub fn counts(&self, game_key: &str) -> Option<(usize, usize)> {
         let counted = match self.games.get(game_key) {
-            Some(g) => (g.list.mods.len(), g.list.mods.iter().filter(|m| m.enabled).count()),
+            Some(g) => (g.list.mods.len(), g.list.enabled().count()),
             None => *self.counts.get(game_key)?,
         };
         (counted.0 > 0).then_some(counted)
@@ -333,7 +333,12 @@ impl ModsService {
 
     /// An archive or a folder the user picked or dropped.
     pub fn install_path(&mut self, game_key: &str, path: PathBuf, cx: &mut Context<Self>) {
-        self.start_path_install(game_key, path, cx);
+        self.start_path_install(game_key, path, install::FolderChoice::Keep, cx);
+    }
+
+    pub(crate) fn install_overlay(&mut self, game_key: &str, path: PathBuf, folder: Option<String>, cx: &mut Context<Self>) {
+        let folder = if folder.is_some() { install::FolderChoice::Set(folder) } else { install::FolderChoice::Keep };
+        self.start_path_install(game_key, path, folder, cx);
     }
 
     /// A Nexus mod from the Browse tab (premium accounts: the main file, or `file_id`).

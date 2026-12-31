@@ -146,7 +146,7 @@ impl ModsService {
         match self.games.get_mut(game_key) {
             Some(game) => game.list = list,
             None => {
-                self.counts.insert(game_key.to_string(), (list.mods.len(), list.mods.iter().filter(|m| m.enabled).count()));
+                self.counts.insert(game_key.to_string(), (list.mods.len(), list.enabled().count()));
             }
         }
         cx.emit(ModsEvent::Changed { game_key: game_key.to_string() });
@@ -258,49 +258,86 @@ impl ModsService {
     }
 
     pub(super) fn edit_remove(&mut self, game_key: &str, mod_id: &str, cx: &mut Context<Self>) {
-        let (key, id) = (game_key.to_string(), mod_id.to_string());
-        self.unless_mounted(game_key, cx, move |s, cx| s.remove_now(&key, &id, cx));
+        self.remove_downloads(game_key, vec![mod_id.to_string()], cx);
     }
 
-    /// Takes the mod off the list at once; its folder and archive go in the background.
-    fn remove_now(&mut self, game_key: &str, mod_id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn remove_downloads(&mut self, game_key: &str, ids: Vec<String>, cx: &mut Context<Self>) {
         let Some(shared) = self.shared.get(game_key).cloned() else { return };
-        if let Some(flagged) = self.flagged.get_mut(game_key) {
-            flagged.remove(mod_id);
-        }
-        // The folder is removed from a copy that still has the entry.
-        let mut with_entry = shared.list();
-        if !self.edit_list(game_key, true, |l| remove_entry(l, mod_id), cx) {
-            return;
-        }
-        let (dirs, id, key) = (self.root.game(game_key), mod_id.to_string(), game_key.to_string());
+        let root = self.root.clone();
+        let dirs = root.game(game_key);
+        let game_dir = self.games.get(game_key).and_then(|game| game.info.game_dir.clone());
+        let key = game_key.to_string();
         cx.spawn(async move |this, cx| {
-            let result = cx
+            let (removed, errors) = cx
                 .background_spawn(async move {
+                    let _turn = locked(&shared.install);
                     let _io = shared.lock_io();
-                    store::remove_mod(&dirs, &mut with_entry, &id)
+                    if let Err(message) = refuse_while_mounted(&root, game_dir.as_deref()) {
+                        return (Vec::new(), vec![message]);
+                    }
+                    let mut snapshot = shared.list();
+                    let mut removed = Vec::new();
+                    let mut errors = Vec::new();
+                    for id in ids {
+                        let name = snapshot.get(&id).map(|entry| entry.download_name().to_string()).unwrap_or_else(|| id.clone());
+                        match store::delete_mod(&dirs, &mut snapshot, &id) {
+                            Ok(true) => removed.push(id),
+                            Ok(false) => {}
+                            Err(error) => errors.push(tr!("Could not delete the files of {name}: {error}", name = name, error = error)),
+                        }
+                    }
+                    if !removed.is_empty() {
+                        let (_, list) = shared.edit(|list| list.remove_entries(&removed));
+                        if let Err(error) = store::save(&dirs, &list) {
+                            errors.push(tr!("Could not save the list of mods: {error}", error = error));
+                        }
+                    }
+                    (removed, errors)
                 })
                 .await;
-            if let Err(e) = result {
-                this.update(cx, |_, cx| {
-                    cx.emit(ModsEvent::Notice {
-                        game_key: key,
-                        message: tr!("Could not delete the files of the mod: {error}", error = e),
-                        error: true,
-                    })
-                })
-                .ok();
-            }
+            this.update(cx, |s, cx| {
+                if !removed.is_empty() {
+                    if let Some(flagged) = s.flagged.get_mut(&key) {
+                        flagged.retain(|id| !removed.contains(id));
+                    }
+                    s.refresh_from_shared(&key, cx);
+                }
+                for message in errors {
+                    s.notice(&key, message, true, cx);
+                }
+            })
+            .ok();
         })
         .detach();
     }
 
     pub(super) fn edit_links(&mut self, game_key: &str, links: GameLinks, cx: &mut Context<Self>) {
+        let mut links = links;
+        if let Some(folder) = links.mod_root.take() {
+            match heronite_mods::install::normalize_install_folder(&folder) {
+                Ok(folder) => links.mod_root = Some(folder),
+                Err(error) => {
+                    self.notice(game_key, error, true, cx);
+                    return;
+                }
+            }
+        }
+        let root_changed = self.games.get(game_key).is_some_and(|g| g.list.links.mod_root != links.mod_root);
+        if root_changed {
+            let key = game_key.to_owned();
+            self.unless_mounted(game_key, cx, move |service, cx| service.update_links(&key, links, true, cx));
+        } else {
+            self.update_links(game_key, links, false, cx);
+        }
+    }
+
+    fn update_links(&mut self, game_key: &str, links: GameLinks, root_changed: bool, cx: &mut Context<Self>) {
         let new = links.clone();
         if !self.edit_list(
             game_key,
             false,
             |l| {
+                let links = GameLinks { game_dir: l.links.game_dir.clone(), ..links };
                 let changed = l.links != links;
                 l.links = links;
                 changed
@@ -315,7 +352,55 @@ impl ModsService {
             game.info.thunderstore = new.thunderstore.clone();
             game.info.profile = Profile::of(&new, game.info.known);
         }
+        if root_changed {
+            let ids: Vec<_> = self.games[game_key]
+                .list
+                .mods
+                .iter()
+                .filter(|m| m.install_folder.is_none() && heronite_mods::providers::Overlay::configurable(m))
+                .map(|m| m.id.clone())
+                .collect();
+            if !ids.is_empty() {
+                self.reinstall_downloads(game_key, ids, cx);
+            }
+        }
         self.find_links(game_key, false, cx);
+    }
+
+    pub(crate) fn set_game_dir(&mut self, game_key: &str, dir: Option<String>, cx: &mut Context<Self>) {
+        let key = game_key.to_string();
+        self.unless_mounted(game_key, cx, move |service, cx| {
+            let Some(source) = service.sources.get(&key).cloned() else { return };
+            let expected = dir.clone();
+            let changed = service.edit_list(
+                &key,
+                false,
+                |list| {
+                    let changed = list.links.game_dir != dir;
+                    list.links.game_dir = dir;
+                    changed
+                },
+                cx,
+            );
+            if !changed {
+                return;
+            }
+            let links = service.games[&key].list.links.clone();
+            let paths = service.data_paths.clone();
+            cx.spawn(async move |this, cx| {
+                let facts = cx.background_spawn(async move { super::facts::resolve(&paths, &source, &links) }).await;
+                this.update(cx, |service, cx| {
+                    let Some(game) = service.games.get_mut(&key).filter(|game| game.list.links.game_dir == expected) else { return };
+                    game.info.game_dir = facts.dir;
+                    game.info.prefix = facts.prefix;
+                    game.info.native = facts.native;
+                    service.recheck(&key, cx);
+                    cx.emit(ModsEvent::Changed { game_key: key });
+                })
+                .ok();
+            })
+            .detach();
+        });
     }
 
     pub(super) fn empty_overwrite(&mut self, game_key: &str, cx: &mut Context<Self>) {
@@ -404,12 +489,6 @@ impl ModsService {
         })
         .detach();
     }
-}
-
-fn remove_entry(list: &mut ModList, id: &str) -> bool {
-    let before = list.mods.len();
-    list.remove_entries(&[id.to_owned()]);
-    list.mods.len() != before
 }
 
 /// While the mods are applied (the game runs with them: the overlay is mounted on Linux, the files are in its folder on Windows) the mods' files are in use and what the game writes is not in the overwrite folder yet: nothing of them is deleted, replaced or emptied.
