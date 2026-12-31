@@ -7,6 +7,29 @@ Internally, a **layer** is a game-relative file tree. Heronite keeps the
 files for optional components separate so a player can change selections
 without reinstalling. A simple overlay contributes a single tree.
 
+Install and enable the [Fluffy extension](extension/examples/fluffy) to
+import or update Fluffy packages in this build. Previously installed options
+and loadouts work even when the extension is disabled.
+
+## Provider boundary
+
+- [Mod providers](extension/mod-providers.md) describe options and layers
+  from a staged archive listing. The native builder in `install/providers/`
+  validates the plan and builds into a temporary package directory. A recognized but invalid package reports an error.
+  The core owns cancellation cleanup, replacement, registration and order.
+- `catalog.rs` builds the Installed view. `layers.rs` resolves switches,
+  pauses and requirements. `order.rs` maintains the single ordered list.
+  Legacy JSON keys and component storage paths remain readable.
+- Provider-specific target names belong in a deployment planner. Fluffy
+  resolves PAKs and store-specific loose-file conversions here. Conflict
+  analysis and deployment consume the same game-relative mapping.
+- `apply.rs` passes the resolved layer order and planner to deployment.
+  Linux selects a `DeploymentBackend` per game. Windows uses a journal to track files placed in the game directory
+  and restore originals after play. Keep provider rules out of deployment.
+
+A new provider should define its game matches, stable option keys and file mappings. Test replacement, inactive slots,
+conflict reporting and deployment against the same root-relative trees.
+
 ## Linux deployment
 
 Choose **Mods → Game → Deployment backend** while the game is stopped.

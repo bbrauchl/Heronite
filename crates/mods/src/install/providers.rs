@@ -8,7 +8,10 @@ pub(crate) mod tests;
 mod zip;
 
 use super::{scan, InstallCtx, Staged};
-use crate::{CopyRule, Package};
+use crate::{
+    fluffy::{loose, paks},
+    CopyRule, Package,
+};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
@@ -80,4 +83,13 @@ impl Plan {
             Self::Components(recipe) => Components.build(job, entry, recipe),
         }
     }
+}
+
+/// Both deployment and conflict reporting resolve from this exact order.
+pub(crate) fn planner<'a>(
+    _known: Option<&crate::games::KnownGame>,
+    loose: loose::Layout,
+    enabled: &'a [crate::layers::Layer<'a>],
+) -> impl crate::deployment::Planner + 'a {
+    paks::Setup { loose, enabled }
 }
