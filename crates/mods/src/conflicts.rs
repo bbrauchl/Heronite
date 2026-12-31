@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::catalog::InstalledMod as InstalledGroup;
-use crate::fluffy::loose;
+use crate::fluffy::{loose, paks};
 use crate::games::{self, KnownGame};
 use crate::model::ModList;
 #[cfg(test)]
@@ -190,9 +190,15 @@ pub fn compute_for(
     // Without a game directory we can still preview store-specific loose paths.
     let fallback = if matches!(&projection, Ok(Some(_))) { loose::Layout::Original } else { layout };
     for (position, layer) in layers.iter().enumerate() {
+        let renumber = known.is_some_and(|p| p.paks.is_some()) && paks::automatic(layer.entry);
         let planned = projection.as_ref().ok().and_then(Option::as_ref).and_then(|plan| plan.get(&position));
         fallback.walk(layer, &roots[position], |source, rel, is_file| {
             let rel = planned.and_then(|plan| plan.get(source)).map_or(rel, String::as_str);
+            // A game-independent preview cannot assign final patch numbers.
+            // Two automatic PAKs with the same source name get distinct slots.
+            if renumber && is_file && paks::is_pak(rel) && planned.is_none() {
+                return;
+            }
             if !needs_loader && is_file && known.is_some_and(|game| loose::needs_loader(game, rel)) {
                 needs_loader = true;
             }

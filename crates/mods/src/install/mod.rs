@@ -12,7 +12,6 @@ use std::sync::atomic::AtomicBool;
 
 use heronite_i18n::tr;
 
-#[cfg(test)]
 use crate::fluffy;
 use crate::fsutil::{entries, remove_any};
 use crate::games::Profile;
@@ -58,6 +57,7 @@ pub fn looks_misplaced(mod_dir: &Path, game_dir: &Path, profile: &Profile) -> bo
         game.contains(&lower)
             || (!first.is_empty() && lower == first)
             || profile.markers.iter().any(|m| m.eq_ignore_ascii_case(name))
+            || (!is_dir && profile.paks.is_some() && fluffy::paks::is_pak(name))
             || (*is_dir && lower == "bepinex")
             || (!is_dir && is_proxy_dll(name) && exe_at_root())
     };
@@ -242,6 +242,38 @@ mod tests {
 
     const SKYRIM: &str = "489830";
     static NO: AtomicBool = AtomicBool::new(false);
+
+    #[test]
+    fn zip_inheritance_rebuilds_only_automatic_paths_and_preserves_the_layer_slot() {
+        let mut e = env("2246340");
+        put(e.src.join("cape.pak"), "cape");
+        put(e.src.join("data.bin"), "other");
+        let staged = e.folder();
+        let mut list = ModList::new("g", "Wilds");
+        let mut package = entry("simple");
+        package.archive = Some("simple.zip".into());
+        let detect = |package: &ModEntry| providers::tests::fluffy(&staged, package);
+        let install = |e: &Env, list: &mut ModList, package: ModEntry, replace: Option<&str>| {
+            commit(&e.ctx(), list, &staged, detect(&package).unwrap(), package, replace, &NO).unwrap()
+        };
+        let id = install(&e, &mut list, package, None);
+        let order = list.layer_order.clone();
+        e.profile.mod_root = "my/mods".into();
+        let mut updated = list.get(&id).unwrap().clone();
+        assert!(providers::Zip::configurable(&updated));
+        install(&e, &mut list, updated.clone(), Some(&id));
+        assert_eq!(e.files(&id), ["cape.pak", "my/mods/data.bin"]);
+        updated.install_folder = Some("custom".into());
+        install(&e, &mut list, updated.clone(), Some(&id));
+        assert_eq!(e.files(&id), ["custom/cape.pak", "custom/data.bin"]);
+        assert_eq!(list.layer_order, order);
+        put(e.src.join("modinfo.ini"), "Name=Cape");
+        assert!(detect(&updated).is_err());
+        updated.install_folder = None;
+        install(&e, &mut list, updated, Some(&id));
+        assert!(!providers::Zip::configurable(list.get(&id).unwrap()));
+        assert_eq!(crate::layers::enabled_layers(&list).len(), 1);
+    }
 
     #[test]
     fn overlay_settings_accept_directories_and_supported_containers() {

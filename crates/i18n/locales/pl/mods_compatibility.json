@@ -7,5 +7,7 @@
   "Enabled mods include DLLs in nativePC/plugins. Heronite could not find loader.dll. Check that Stracker's Loader or another compatible plugin loader is installed.": "Aktywne mody zawierają biblioteki DLL w nativePC/plugins. Heronite nie znalazł loader.dll. Sprawdź, czy zainstalowano Stracker's Loader lub inny zgodny program ładujący.",
   "Heronite could not confirm that {game} will load files from natives. Open the REFramework menu and check “Enable Loose File Loader”.": "Heronite nie mógł potwierdzić, czy {game} wczyta pliki z natives. Sprawdź “Enable Loose File Loader” w menu REFramework.",
   "Loose File Loader is off": "Loose File Loader jest wyłączony",
-  "REFramework not detected": "Nie wykryto REFramework"
+  "No free PAK number for {file}": "Brak wolnego numeru PAK dla {file}",
+  "REFramework not detected": "Nie wykryto REFramework",
+  "The PAK file {file} is empty": "Plik PAK {file} jest pusty"
 }

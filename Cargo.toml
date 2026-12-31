@@ -24,6 +24,7 @@ image = { version = "0.25", default-features = false }
 indexmap = "2"
 libc = "0.2"
 log = "0.4"
+memchr = "2"
 notify-rust = "4"
 parking_lot = "0.12"
 pollster = "0.4"
