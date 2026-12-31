@@ -16,11 +16,6 @@ impl ModsPanel {
                         self.menu = Some(RowMenu { id, at: point(px(3300.), px(330.)) });
                     }
                 }
-                Some(("expand", n)) => {
-                    if let Some((id, _)) = mod_at(n) {
-                        self.expanded.insert(id);
-                    }
-                }
                 Some(("rename", n)) => {
                     if let Some((id, name)) = mod_at(n) {
                         self.start_rename(&id, &name, window, cx);
