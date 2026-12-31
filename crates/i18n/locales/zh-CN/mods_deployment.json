@@ -1,0 +1,6 @@
+{
+  "Combines mods and speeds up folder lookups by reporting one link per directory.": "合并模组，并将每个目录的链接数报告为 1 以加快文件夹查找速度。",
+  "Combines enabled mods into one layer at launch for faster file lookups.": "启动时将已启用的模组合并为一层，加快文件查找速度。",
+  "Deployment backend": "部署方式",
+  "Mounts each layer separately. File lookups can be slower with many mods.": "单独挂载每一层。模组较多时，查找文件的速度可能变慢。"
+}
