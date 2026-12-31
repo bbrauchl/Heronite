@@ -2,6 +2,7 @@
 //! FOMOD installer can ask its questions), [`commit`] builds the mod folder.
 
 mod place;
+pub mod providers;
 mod scan;
 mod stage;
 
@@ -195,7 +196,7 @@ fn join_root(mod_root: &str, destination: &str) -> String {
     }
 }
 
-fn put_in_place(dirs: &GameDirs, list: &mut ModList, partial: &Path, mut entry: ModEntry, replace: Option<&str>) -> Result<(), String> {
+fn put_in_place(dirs: &GameDirs, list: &mut ModList, partial: &Path, entry: ModEntry, replace: Option<&str>) -> Result<(), String> {
     let final_dir = dirs.mod_dir(&entry.id);
     let displaced = final_dir.with_file_name(format!("{}.replaced", entry.id));
     let fail = |e: std::io::Error, p: &Path| format!("{}: {e}", p.display());
@@ -213,14 +214,7 @@ fn put_in_place(dirs: &GameDirs, list: &mut ModList, partial: &Path, mut entry: 
     }
 
     let backup = list.clone();
-    let at = replace.and_then(|r| list.mods.iter().position(|m| m.id == r));
-    match at {
-        Some(pos) => {
-            entry.enabled = list.mods[pos].enabled;
-            list.mods[pos] = entry;
-        }
-        None => list.mods.push(entry),
-    }
+    list.put_installed(entry, replace);
     if let Err(e) = store::save(dirs, list) {
         *list = backup;
         let _ = remove_any(&final_dir);
