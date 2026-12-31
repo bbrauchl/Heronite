@@ -1,0 +1,11 @@
+{
+  "Check Loose File Loader": "Verifique o Loose File Loader",
+  "Check mod compatibility": "Verifique a compatibilidade dos mods",
+  "Check the plugin loader for Monster Hunter: World": "Verifique o carregador de plugins de Monster Hunter: World",
+  "Enabled mods for {game} include loose files in natives. In the REFramework menu, turn on “Enable Loose File Loader”.": "Os mods ativos de {game} incluem arquivos avulsos em natives. Ative “Enable Loose File Loader” no menu do REFramework.",
+  "Enabled mods for {game} include loose files in natives. Install REFramework for this game and turn on “Enable Loose File Loader” in its menu.": "Os mods ativos de {game} incluem arquivos avulsos em natives. Instale o REFramework para este jogo e ative “Enable Loose File Loader” no menu dele.",
+  "Enabled mods include DLLs in nativePC/plugins. Heronite could not find loader.dll. Check that Stracker's Loader or another compatible plugin loader is installed.": "Há DLLs em nativePC/plugins nos mods ativos. O Heronite não encontrou loader.dll. Verifique se o Stracker's Loader ou outro carregador compatível está instalado.",
+  "Heronite could not confirm that {game} will load files from natives. Open the REFramework menu and check “Enable Loose File Loader”.": "O Heronite não conseguiu confirmar se {game} carregará arquivos de natives. Verifique “Enable Loose File Loader” no menu do REFramework.",
+  "Loose File Loader is off": "Loose File Loader desativado",
+  "REFramework not detected": "REFramework não detectado"
+}

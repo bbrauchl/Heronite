@@ -3,6 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::catalog::InstalledMod as InstalledGroup;
+use crate::fluffy::loose;
+use crate::games::{self, KnownGame};
 use crate::model::ModList;
 #[cfg(test)]
 use crate::options;
@@ -54,6 +56,9 @@ pub enum Write {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Conflicts {
     pub files: Vec<ConflictFile>,
+    /// Reported during the same scan, for effective layers only.
+    pub loader_warning: Option<loose::Warning>,
+    pub compatibility_warnings: Vec<String>,
     /// Raw archive-to-archive stats. A download may span several installed mods.
     pub per_mod: HashMap<String, ModConflicts>,
     /// Conflicts between installed mods. Standalone rows use their package ID.
@@ -121,6 +126,18 @@ impl ConflictStats {
 /// Compares the files of the enabled mods (paths compared ignoring case, as
 /// the game would see them).
 pub fn compute(dirs: &GameDirs, list: &ModList) -> Conflicts {
+    compute_for(dirs, list, games::find(None, &list.title), loose::Layout::Original, None)
+}
+
+/// Use the resolved game profile even when the user renamed a Steam game.
+pub fn compute_for(
+    dirs: &GameDirs,
+    list: &ModList,
+    known: Option<&KnownGame>,
+    layout: loose::Layout,
+    game_dir: Option<&std::path::Path>,
+) -> Conflicts {
+    let mut needs_loader = false;
     let layers = crate::layers::enabled_layers(list);
     let outputs = crate::order::output_indices(list, &layers);
     let mut mods = Vec::new();
@@ -166,8 +183,19 @@ pub fn compute(dirs: &GameDirs, list: &ModList) -> Conflicts {
         .iter()
         .map(|layer| layer_groups.get(&(layer.entry.id.as_str(), layer.part.map(|(i, _)| i))).map_or(&[][..], Vec::as_slice))
         .collect();
+    let roots: Vec<_> = layers.iter().map(|layer| layer.path(dirs)).collect();
+    use crate::deployment::Planner;
+    let planner = crate::providers::planner(known, layout, &layers);
+    let projection = game_dir.map(|dir| planner.resolve(dir, &roots, &dirs.overwrite())).transpose();
+    // Without a game directory we can still preview store-specific loose paths.
+    let fallback = if matches!(&projection, Ok(Some(_))) { loose::Layout::Original } else { layout };
     for (position, layer) in layers.iter().enumerate() {
-        crate::fsutil::walk_files(&layer.path(dirs), &mut |rel, _| {
+        let planned = projection.as_ref().ok().and_then(Option::as_ref).and_then(|plan| plan.get(&position));
+        fallback.walk(layer, &roots[position], |source, rel, is_file| {
+            let rel = planned.and_then(|plan| plan.get(source)).map_or(rel, String::as_str);
+            if !needs_loader && is_file && known.is_some_and(|game| loose::needs_loader(game, rel)) {
+                needs_loader = true;
+            }
             let file = owners.entry(rel.to_lowercase()).or_default();
             file.path = rel.to_string();
             let writers = &mut file.layers;
@@ -370,6 +398,10 @@ pub fn compute(dirs: &GameDirs, list: &ModList) -> Conflicts {
             )
         })
         .collect();
+    let loader_warning = match (known, game_dir) {
+        (Some(game), Some(dir)) if list.active && needs_loader => loose::warning(game, dir, dirs, &layers),
+        _ => None,
+    };
     let mut files = Vec::new();
     let mut paths: Vec<_> = owners.into_values().filter(|file| file.written.is_some() || file.layers.len() > 1).collect();
     paths.sort_by(|a, b| a.path.cmp(&b.path));
@@ -408,7 +440,15 @@ pub fn compute(dirs: &GameDirs, list: &ModList) -> Conflicts {
             overwrite: file.written,
         });
     }
-    Conflicts { files, per_mod, per_group, per_package, per_layer }
+    Conflicts {
+        files,
+        per_mod,
+        per_group,
+        per_package,
+        per_layer,
+        loader_warning,
+        compatibility_warnings: projection.err().into_iter().collect(),
+    }
 }
 
 #[cfg(test)]

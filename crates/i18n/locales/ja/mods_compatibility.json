@@ -1,0 +1,11 @@
+{
+  "Check Loose File Loader": "Loose File Loader を確認してください",
+  "Check mod compatibility": "MOD の互換性を確認してください",
+  "Check the plugin loader for Monster Hunter: World": "Monster Hunter: World のプラグインローダーを確認してください",
+  "Enabled mods for {game} include loose files in natives. In the REFramework menu, turn on “Enable Loose File Loader”.": "{game} の有効な MOD に natives 内の個別ファイルが含まれています。REFramework のメニューで「Enable Loose File Loader」をオンにしてください。",
+  "Enabled mods for {game} include loose files in natives. Install REFramework for this game and turn on “Enable Loose File Loader” in its menu.": "{game} の有効な MOD に natives 内の個別ファイルが含まれています。このゲーム用の REFramework をインストールし、メニューで「Enable Loose File Loader」をオンにしてください。",
+  "Enabled mods include DLLs in nativePC/plugins. Heronite could not find loader.dll. Check that Stracker's Loader or another compatible plugin loader is installed.": "有効な MOD に nativePC/plugins 内の DLL が含まれています。loader.dll が見つかりません。Stracker's Loader または互換ローダーがインストールされているか確認してください。",
+  "Heronite could not confirm that {game} will load files from natives. Open the REFramework menu and check “Enable Loose File Loader”.": "{game} が natives からファイルを読み込むか確認できません。REFramework のメニューで「Enable Loose File Loader」を確認してください。",
+  "Loose File Loader is off": "Loose File Loader がオフです",
+  "REFramework not detected": "REFramework が検出されませんでした"
+}

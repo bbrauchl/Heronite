@@ -23,6 +23,7 @@ pub struct ApplyRequest<'a> {
     /// Where the game keeps its user's files (`Plugins.txt`, `*Custom.ini`):
     /// its Wine prefix, or on Windows the user's own folders.
     pub home: Option<UserHome<'a>>,
+    pub loose: crate::fluffy::loose::Layout,
     pub known: Option<&'static KnownGame>,
 }
 
@@ -122,7 +123,7 @@ pub fn apply(req: &ApplyRequest, progress: &mut dyn FnMut(Progress), cancel: &At
     // plugins, and once the mods are over the folder theirs would count.
     let mut summary = String::new();
     let profile = Profile::of(&list.links, req.known);
-    let planner = ();
+    let planner = crate::providers::planner(req.known, req.loose, &enabled);
     let spec = profile.plugins;
     let mut guard = None;
     if let (Some(spec), Some(home)) = (spec, req.home) {
@@ -287,8 +288,15 @@ mod tests {
         fs::write(appdata.join("Plugins.txt"), "*Mine.esp\r\n").unwrap();
 
         let known = find(Some("489830"), "");
-        let req =
-            ApplyRequest { root: &root, tools_bin: t.path(), game_key: "g", game_dir: &game, home: Some(UserHome::Prefix(&prefix)), known };
+        let req = ApplyRequest {
+            root: &root,
+            tools_bin: t.path(),
+            game_key: "g",
+            game_dir: &game,
+            home: Some(UserHome::Prefix(&prefix)),
+            known,
+            loose: Default::default(),
+        };
         let applied = apply(&req, &mut |_| {}, &AtomicBool::new(false)).unwrap().unwrap();
         assert_eq!(applied.env, [("WINEDLLOVERRIDES".to_string(), "winhttp=n,b".to_string())]);
         assert!(applied.summary.starts_with("Mods: 1 of 1 enabled, mounted over "), "{}", applied.summary);
@@ -406,6 +414,7 @@ mod tests {
                 game_dir: &game,
                 home: None,
                 known: find(Some("1446780"), ""),
+                loose: Default::default(),
             };
             for (list, winner, details) in states {
                 store::save(&dirs, list).unwrap();

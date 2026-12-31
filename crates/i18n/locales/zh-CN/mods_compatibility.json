@@ -1,0 +1,11 @@
+{
+  "Check Loose File Loader": "检查 Loose File Loader",
+  "Check mod compatibility": "检查模组兼容性",
+  "Check the plugin loader for Monster Hunter: World": "检查 Monster Hunter: World 的插件加载器",
+  "Enabled mods for {game} include loose files in natives. In the REFramework menu, turn on “Enable Loose File Loader”.": "{game} 已启用的模组在 natives 中包含散装文件。请在 REFramework 菜单中开启“Enable Loose File Loader”。",
+  "Enabled mods for {game} include loose files in natives. Install REFramework for this game and turn on “Enable Loose File Loader” in its menu.": "{game} 已启用的模组在 natives 中包含散装文件。请安装此游戏适用的 REFramework，并在菜单中开启“Enable Loose File Loader”。",
+  "Enabled mods include DLLs in nativePC/plugins. Heronite could not find loader.dll. Check that Stracker's Loader or another compatible plugin loader is installed.": "已启用的模组在 nativePC/plugins 中包含 DLL 文件。Heronite 找不到 loader.dll。请确认已安装 Stracker's Loader 或其他兼容的插件加载器。",
+  "Heronite could not confirm that {game} will load files from natives. Open the REFramework menu and check “Enable Loose File Loader”.": "Heronite 无法确认 {game} 是否会从 natives 加载文件。请检查 REFramework 菜单中的“Enable Loose File Loader”。",
+  "Loose File Loader is off": "Loose File Loader 已关闭",
+  "REFramework not detected": "未检测到 REFramework"
+}

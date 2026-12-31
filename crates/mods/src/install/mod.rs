@@ -12,6 +12,8 @@ use std::sync::atomic::AtomicBool;
 
 use heronite_i18n::tr;
 
+#[cfg(test)]
+use crate::fluffy;
 use crate::fsutil::{entries, remove_any};
 use crate::games::Profile;
 use crate::model::{ModEntry, ModList};
@@ -295,6 +297,8 @@ mod tests {
     fn world_fluffy_options_keep_nativepc_and_root_loader_files() {
         let e = env("582010");
         let mut list = ModList::new("g", "Monster Hunter: World");
+        assert!(fluffy::supported(Some("582010"), &list.title));
+        assert!(e.profile.paks.is_none());
         put(e.src.join("Pack/Base/modinfo.ini"), "Name=Armor\nAuthor=Hunter\nVersion=2");
         put(e.src.join("Pack/Base/nativePC/pl/armor.mod3"), "base");
         put(e.src.join("Pack/Base/loader.dll"), "loader");
