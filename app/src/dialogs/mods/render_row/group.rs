@@ -72,12 +72,7 @@ impl ModsPanel {
             if mixed_sources { tr!("This group contains downloads from multiple sources.") } else { tr!("Download source") },
         ));
         if has_options {
-            let (label, hint) = if members.iter().any(|(_, m)| m.provider.as_ref().and_then(|p| p.extension()) == Some("fluffy")) {
-                (tr!("Fluffy"), tr!("Contains downloads Heronite manages as Fluffy packages."))
-            } else {
-                (tr!("Options"), tr!("Configure"))
-            };
-            meta = meta.child(metadata_badge(format!("mods-options-{id}"), label, hint));
+            meta = meta.child(metadata_badge(format!("mods-options-{id}"), tr!("Options"), tr!("Configure")));
         }
         if downloads > 1 {
             meta = meta.child(div().flex_none().child(trn!(downloads, "{n} download", "{n} downloads")));

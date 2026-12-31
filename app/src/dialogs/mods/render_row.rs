@@ -238,12 +238,7 @@ impl ModsPanel {
             meta = meta.child(metadata_badge(format!("mods-source-{id}"), format::source_label(&m.source), tr!("Download source")));
         }
         if m.components.is_some() && kind != ModRowKind::ManagedDownload {
-            let (label, hint) = if m.provider.as_ref().and_then(|p| p.extension()) == Some("fluffy") {
-                (tr!("Fluffy"), tr!("Heronite manages this download as a Fluffy package."))
-            } else {
-                (tr!("Options"), tr!("Configure"))
-            };
-            meta = meta.child(metadata_badge(format!("mods-options-{id}"), label, hint));
+            meta = meta.child(metadata_badge(format!("mods-options-{id}"), tr!("Options"), tr!("Configure")));
         }
         if let Some(author) = m.author.clone().filter(|a| !download && !a.is_empty()) {
             meta = meta.child(div().min_w_0().max_w(px(150.)).truncate().child(author));
