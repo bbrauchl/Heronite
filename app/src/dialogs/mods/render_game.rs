@@ -43,6 +43,29 @@ impl ModsDialog {
             tr!("A folder inside the game's folder. Empty uses the usual one for this game: {folder}.", folder = default_root).into(),
         ));
 
+        #[cfg(not(windows))]
+        let place = {
+            use heronite_mods::DeploymentBackend::{ConsolidatedFuseOverlayfs, ConsolidatedStaticNlink, FuseOverlayfs};
+            let choices = [ConsolidatedStaticNlink, ConsolidatedFuseOverlayfs, FuseOverlayfs].map(|backend| (backend, backend.label()));
+            let current = v.g.list.deployment_backend;
+            let service = self.service.clone();
+            let key = self.key.clone();
+            let selector = crate::ui::controls::segmented("mods-deployment", &choices, current, !self.running, move |backend, _, cx| {
+                service.update(cx, |s, cx| s.set_deployment_backend(&key, backend, cx));
+            });
+            let description = match current {
+                ConsolidatedStaticNlink => tr!("Combines mods and speeds up folder lookups by reporting one link per directory."),
+                ConsolidatedFuseOverlayfs => tr!("Combines enabled mods into one layer at launch for faster file lookups."),
+                FuseOverlayfs => tr!("Mounts each layer separately. File lookups can be slower with many mods."),
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(place)
+                .child(panel().gap(px(5.)).child(labeled(tr!("Deployment backend"), selector)).child(note(description.into())))
+        };
+
         let dir = self.store_dir(cx);
         let open_dir = dir.clone();
         let storage = panel().gap(px(10.)).child(

@@ -1,0 +1,6 @@
+{
+  "Combines mods and speeds up folder lookups by reporting one link per directory.": "Modları birleştirir ve dizin başına bir bağlantı bildirerek klasör aramayı hızlandırır.",
+  "Combines enabled mods into one layer at launch for faster file lookups.": "Dosyaların daha hızlı bulunması için oyun başlatılırken etkin modları tek katmanda birleştirir.",
+  "Deployment backend": "Dağıtım yöntemi",
+  "Mounts each layer separately. File lookups can be slower with many mods.": "Her katmanı ayrı bağlar. Çok sayıda mod varsa dosyaları bulmak daha uzun sürebilir."
+}

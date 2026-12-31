@@ -1,5 +1,5 @@
 //! What a launch calls: applies the enabled mods to the game's folder (a
-//! `fuse-overlayfs` mount on Linux, the files put in place on Windows),
+//! FUSE overlay on Linux, the files put in place on Windows),
 //! lists their plugins and tells which environment the game needs.
 
 use std::path::{Path, PathBuf};
@@ -121,7 +121,9 @@ pub fn apply(req: &ApplyRequest, progress: &mut dyn FnMut(Progress), cancel: &At
     // Before mounting too: old games are ordered by the time of the game's own
     // plugins, and once the mods are over the folder theirs would count.
     let mut summary = String::new();
-    let spec = Profile::of(&list.links, req.known).plugins;
+    let profile = Profile::of(&list.links, req.known);
+    let planner = ();
+    let spec = profile.plugins;
     let mut guard = None;
     if let (Some(spec), Some(home)) = (spec, req.home) {
         match plugins::write(home, &spec, &dirs, &list, req.game_dir) {
@@ -152,17 +154,20 @@ pub fn apply(req: &ApplyRequest, progress: &mut dyn FnMut(Progress), cancel: &At
     }
     #[cfg(not(windows))]
     let (deployment, how) = {
-        let mount = crate::deploy::mount(&overlay, &dirs, req.game_dir, &layers).map_err(failed)?;
-        let how = format!("mounted over {} with fuse-overlayfs", mount.game_dir().display());
+        let outputs = crate::order::output_indices(&list, &enabled);
+        let mount = crate::deploy::mount_planned(&overlay, &dirs, req.game_dir, &layers, &planner, &outputs, list.deployment_backend)
+            .map_err(failed)?;
+        let how = format!("mounted over {} with {}", mount.game_dir().display(), list.deployment_backend.label());
         (Deployment::Mount(mount), how)
     };
     #[cfg(windows)]
-    let (deployment, how) = deploy_files(&dirs, req.game_dir, &layers).map_err(failed)?;
-    let mut summary = format!("Mods: {} of {} enabled, {how}{summary}", layers.len(), list.mods.len());
+    let (deployment, how) = deploy_files(&dirs, req.game_dir, &layers, &planner).map_err(failed)?;
+    let enabled_mods = enabled.iter().map(|layer| &layer.entry.id).collect::<std::collections::HashSet<_>>().len();
+    let mut summary = format!("Mods: {} of {} enabled, {how}{summary}", enabled_mods, list.mods.len());
 
     // Looked at again now, not only at install: mods installed before a DLL
     // was known as a proxy get their override too.
-    let mut dlls: Vec<String> = enabled.iter().flat_map(|m| m.dll_overrides().iter().map(|d| d.to_lowercase())).collect();
+    let mut dlls: Vec<String> = enabled.iter().flat_map(|layer| layer.dll_overrides().iter().map(|d| d.to_lowercase())).collect();
     dlls.extend(layers.iter().flat_map(|l| crate::install::proxy_dlls(l, &exe_dirs)));
     dlls.sort();
     dlls.dedup();
@@ -175,8 +180,13 @@ pub fn apply(req: &ApplyRequest, progress: &mut dyn FnMut(Progress), cancel: &At
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-fn deploy_files(dirs: &GameDirs, game_dir: &Path, layers: &[PathBuf]) -> Result<(Deployment, String), String> {
-    let deployed = crate::journal_deploy::deploy(dirs, game_dir, layers)?;
+fn deploy_files(
+    dirs: &GameDirs,
+    game_dir: &Path,
+    layers: &[PathBuf],
+    planner: &dyn crate::deployment::Planner,
+) -> Result<(Deployment, String), String> {
+    let deployed = crate::journal_deploy::deploy_planned(dirs, game_dir, layers, planner)?;
     let s = deployed.summary();
     let how = format!(
         "{} files put into {} ({} linked, {} copied, {} game files set aside until the game ends)",
@@ -290,5 +300,122 @@ mod tests {
         assert!(!game.join("Data/Mod.esp").exists());
         assert_eq!(fs::read_to_string(game.join("Data/base.txt")).unwrap(), "game");
         assert_eq!(fs::read_to_string(appdata.join("Plugins.txt")).unwrap(), "*Mine.esp\r\n");
+    }
+
+    #[test]
+    fn legacy_mods_deploy_with_fluffy_options_and_survive_pausing_the_group() {
+        use crate::options::{self, Part};
+        use crate::order;
+
+        let t = tempfile::tempdir().unwrap();
+        let root = ModsRoot::at(t.path().join("mods"));
+        let dirs = root.game("rise");
+        let game = t.path().join("game");
+        put(game.join("MonsterHunterRise.exe"), "fixture executable");
+        put(game.join("natives/STM/data.bin"), "base game");
+        put(
+            dirs.list_file(),
+            r#"{"format":1,"gameKey":"rise","title":"Monster Hunter Rise","active":true,"mods":[
+                {"id":"framework","name":"Framework","enabled":true,"source":{"kind":"file"},"dllOverrides":["dinput8"]},
+                {"id":"old-loose","name":"Old loose mod","enabled":true,"source":{"kind":"file"}},
+                {"id":"disabled","name":"Disabled old mod","enabled":false,"source":{"kind":"file"}}
+            ]}"#,
+        );
+        put(dirs.mod_dir("framework").join("dinput8.dll"), "legacy proxy");
+        put(dirs.mod_dir("framework").join("reframework/autorun/existing.lua"), "legacy script");
+        put(dirs.mod_dir("old-loose").join("natives/STM/data.bin"), "legacy loose file");
+        put(dirs.mod_dir("disabled").join("disabled.txt"), "must stay disabled");
+        let mut list = store::load(&dirs);
+        assert_eq!(list.enabled().map(|entry| entry.id.as_str()).collect::<Vec<_>>(), ["framework", "old-loose"]);
+        list.mods.push(ModEntry {
+            id: "colors".into(),
+            name: "Colors".into(),
+            enabled: true,
+            components: Some(vec![
+                Part { key: "blue".into(), name: "Blue".into(), bundle: Some("Colors".into()), enabled: true, ..Default::default() },
+                Part { key: "red".into(), name: "Red".into(), bundle: Some("Colors".into()), ..Default::default() },
+                Part {
+                    key: "patch".into(),
+                    name: "Patch".into(),
+                    bundle: Some("Colors".into()),
+                    enabled: true,
+                    priority: 1,
+                    ..Default::default()
+                },
+            ]),
+            ..Default::default()
+        });
+        let layer = |index| options::part_dir(&dirs.mod_dir("colors"), index).join("files");
+        put(layer(0).join("natives/STM/data.bin"), "selected Fluffy option");
+        put(layer(1).join("natives/STM/data.bin"), "unselected Fluffy option");
+        put(layer(1).join("unselected.txt"), "must stay disabled");
+        put(dirs.mod_dir("old-loose").join("natives/STM/details.bin"), "legacy details");
+        put(layer(2).join("natives/STM/details.bin"), "Fluffy patch");
+        store::save(&dirs, &list).unwrap();
+        let read = |path: &str| fs::read_to_string(game.join(path)).unwrap();
+        let assert_restored = || {
+            assert_eq!(read("natives/STM/data.bin"), "base game");
+            assert!(!game.join("dinput8.dll").exists());
+            assert!(!game.join("reframework").exists());
+        };
+        let assert_deployed = |winner| {
+            assert_eq!(read("natives/STM/data.bin"), winner);
+            assert_eq!(read("dinput8.dll"), "legacy proxy");
+            assert_eq!(read("reframework/autorun/existing.lua"), "legacy script");
+            assert!(!game.join("disabled.txt").exists());
+            assert!(!game.join("unselected.txt").exists());
+        };
+        let group = crate::catalog::installed_mods(&list).into_iter().find(|group| group.name() == "Colors").unwrap();
+        let mut paused = list.clone();
+        paused.paused_groups.insert(group.id());
+        let mut interleaved = list.clone();
+        let blue = crate::layers::layers(list.get("colors").unwrap()).next().unwrap().id();
+        let loose = crate::layers::layers(list.get("old-loose").unwrap()).next().unwrap().id();
+        assert!(order::move_layers(&mut interleaved, std::slice::from_ref(&loose), std::slice::from_ref(&blue), true));
+        let conflicts = crate::conflicts::compute(&dirs, &interleaved);
+        let colors = &conflicts.per_group[&group.id()];
+        assert_eq!(colors.overrides, [("old-loose".into(), 1)]);
+        assert_eq!(colors.overridden_by, [("old-loose".into(), 1)]);
+        assert_eq!(conflicts.per_mod["old-loose"].overrides, [("colors".into(), 1)]);
+        assert_eq!(conflicts.per_mod["old-loose"].overridden_by, [("colors".into(), 1)]);
+        let patch = crate::layers::layers(list.get("colors").unwrap()).last().unwrap().id();
+        let layer = &conflicts.per_layer[&loose];
+        assert_eq!(layer.overrides, [(blue, 1)]);
+        assert_eq!(layer.overridden_by, [(patch, 1)]);
+        assert!(!layer.fully_overridden);
+        let states = [
+            (&list, "selected Fluffy option", "Fluffy patch"),
+            (&paused, "legacy loose file", "legacy details"),
+            (&interleaved, "legacy loose file", "Fluffy patch"),
+        ];
+        for (list, winner, details) in states {
+            let paths: Vec<_> = crate::layers::enabled_layers(list).into_iter().map(|layer| layer.path(&dirs)).collect();
+            let deployed = crate::journal_deploy::deploy(&dirs, &game, &paths).unwrap();
+            assert_deployed(winner);
+            assert_eq!(read("natives/STM/details.bin"), details);
+            deployed.restore().unwrap();
+            assert_restored();
+        }
+
+        #[cfg(not(windows))]
+        if can_mount() {
+            let req = ApplyRequest {
+                root: &root,
+                tools_bin: t.path(),
+                game_key: "rise",
+                game_dir: &game,
+                home: None,
+                known: find(Some("1446780"), ""),
+            };
+            for (list, winner, details) in states {
+                store::save(&dirs, list).unwrap();
+                let mounted = apply(&req, &mut |_| {}, &AtomicBool::new(false)).unwrap().unwrap();
+                assert_eq!(mounted.env, [("WINEDLLOVERRIDES".into(), "dinput8=n,b".into())]);
+                assert_deployed(winner);
+                assert_eq!(read("natives/STM/details.bin"), details);
+                drop(mounted);
+                assert_restored();
+            }
+        }
     }
 }
