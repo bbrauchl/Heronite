@@ -199,7 +199,7 @@ mod tests {
         let list = load(&dirs);
         assert_eq!(list.layer_order.iter().map(|id| id.option.as_deref()).collect::<Vec<_>>(), [Some("B"), Some("A"), None]);
         assert_eq!(crate::layers::enabled_layers(&list).len(), 2);
-        assert_eq!(list.deployment_backend, crate::DeploymentBackend::FuseOverlayfs);
+        assert_eq!(list.deployment_backend, crate::DeploymentBackend::ConsolidatedStaticNlink);
         save(&dirs, &list).unwrap();
         assert_eq!(list, load(&dirs));
     }

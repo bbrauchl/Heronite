@@ -111,11 +111,12 @@ Choose **Mods → Game → Deployment backend** while the game is stopped.
 The choice belongs to the game (`deploymentBackend` in `mods.json`).
 Switching backends keeps the same loadouts, priority order and Overwrite files.
 
-- **consolidated + static_nlink** uses fuse-overlayfs with one mod directory and reports
+- **consolidated + static_nlink** is the default for games without a saved
+  preference. It uses fuse-overlayfs with one mod directory and reports
   a link count of one for directories to avoid counting subdirectories.
 - **consolidated fuse-overlayfs** uses the same tree with ordinary directory
   link counts. Try it if a tool relies on those counts.
-- **fuse-overlayfs** is the default and supplies one lower directory per enabled layer. This can
+- **fuse-overlayfs** supplies one lower directory per enabled layer. This can
   reduce preparation for a few large mods. A layer that needs provider-specific
   filenames still gets its own temporary tree.
 - **kernel OverlayFS** uses a consolidated tree and a private Linux user
