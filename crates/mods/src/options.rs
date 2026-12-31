@@ -101,8 +101,8 @@ impl GroupKey<'_> {
     }
 }
 
-/// Archive-derived menu IDs follow a replacement, including in saved loadouts.
-pub(crate) fn migrate_pauses(list: &mut ModList, index: usize, replacement: &ModEntry) {
+/// Archive-derived IDs follow a replacement in saved loadouts and modpacks.
+pub(crate) fn migrate_references(list: &mut ModList, index: usize, replacement: &ModEntry) {
     let old = &list.mods[index];
     if old.id == replacement.id {
         return;
@@ -113,6 +113,9 @@ pub(crate) fn migrate_pauses(list: &mut ModList, index: usize, replacement: &Mod
     }
     for part in replacement.components.iter().flatten() {
         menu_ids.push((GroupKey::Parent(&old.id, &part.key).id(), GroupKey::Parent(&replacement.id, &part.key).id()));
+    }
+    for pack in &mut list.modpacks {
+        pack.migrate(&old.id, &replacement.id, &menu_ids);
     }
     for groups in [&mut list.paused_groups, &mut list.grouped_mods, &mut list.flattened_mods].into_iter().chain(
         list.loadouts.iter_mut().flat_map(|l| [&mut l.paused_groups, &mut l.flattened_mods].into_iter().chain(l.grouped_mods.iter_mut())),

@@ -29,6 +29,9 @@ pub struct ModList {
     /// Plugins (`.esp` / `.esm` / `.esl`, lower case) the user turned off;
     /// every other plugin of an enabled mod is active.
     pub disabled_plugins: Vec<String>,
+    /// Pack definitions are inert until explicitly previewed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub modpacks: Vec<crate::modpack::Modpack>,
     /// Saved mod selections. Keep the original key for existing lists.
     #[serde(rename = "fluffyPresets", skip_serializing_if = "Vec::is_empty")]
     pub loadouts: Vec<crate::loadout::Loadout>,
@@ -102,7 +105,7 @@ impl ModList {
             crate::order::reconcile(self);
             return;
         };
-        crate::options::migrate_pauses(self, index, &entry);
+        crate::options::migrate_references(self, index, &entry);
         let old = &self.mods[index];
         if (old.id != entry.id || entry.components.is_none()) && self.hidden_option_archives.remove(&old.id) && entry.components.is_some() {
             self.hidden_option_archives.insert(entry.id.clone());
