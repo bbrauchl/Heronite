@@ -83,7 +83,7 @@ separately from the mods.
 ## Proposed extension boundary
 
 Today the installers and site integrations are native. The following is a
-design for a future [extension API](extension/extensions.md).
+summary of the [mod provider API proposal](extension/mod-providers.md).
 
 1. A provider declares the games and formats it supports. Heronite offers
    applicable providers for the selected game and installation input.
