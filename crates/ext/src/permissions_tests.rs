@@ -604,3 +604,42 @@ fn unlocking_while_playing_is_a_low_line_that_waits_for_the_user() {
     assert_eq!((keys.as_slice(), needs), (["library.write.unlocks".to_owned()].as_slice(), true));
     assert!(unlocks.permissions.keys().contains(&"library.write.unlocks".to_owned()), "it may be asked at run time");
 }
+
+#[test]
+fn mod_installers_have_explicit_sensitive_access_scoped_to_their_manifest() {
+    let source = r#"api = 1
+id = "demo"
+name = "Demo installer"
+version = "1.0.0"
+author = "Heronite contributors"
+license = "GPL-3.0-only"
+description = "Fixture for permission and product matching tests."
+main = "main.js"
+[permissions.mod_provider]
+api = 1
+metadata = "modinfo.ini"
+steam_ids = ["582010"]
+titles = ["Monster Hunter Rise"]
+"#;
+    let installer = parse(source).unwrap();
+    let access = summary(&installer);
+    assert_eq!(access.len(), 1);
+    assert_eq!(access[0].key, "mod_provider");
+    assert_eq!(access[0].level, RiskLevel::High);
+    assert!(!granted_modules(&installer).iter().any(|s| matches!(s.as_str(), "files" | "http" | "launch" | "games")));
+    let names_only = source.replace(r#"metadata = "modinfo.ini""#, "");
+    let without = parse(&names_only).unwrap();
+    assert!(summary(&without)[0].detail.contains("file names only"));
+    let named = source.replace(r#""modinfo.ini""#, r#"["pack.toml", "settings.xml"]"#);
+    assert!(summary(&parse(&named).unwrap())[0].detail.contains("pack.toml, settings.xml"));
+    assert!(parse(&source.replace("modinfo.ini", "payload.dll")).is_err());
+    assert!(parse(&source.replace(r#""modinfo.ini""#, &format!("[{}]", r#""a.ini","#.repeat(9)))).is_err());
+    assert!(added(source, "modinfo.ini", "other.json").1);
+    assert!(added(source, "582010", "12345").1);
+    assert!(added(source, "api = 1\nmetadata", "api = 1\nproducts = [\"gog:1234\"]\nmetadata").1);
+    assert!(parse(&format!("{source}\nproducts = [\"gog:*\"]")).is_err());
+    assert!(parse(&source.replace("modinfo.ini", "../other.ini")).is_err());
+    assert!(parse(&source.replace("582010", "*")).is_err());
+    assert!(parse(&source.replace("api = 1\nmetadata", "api = 2\nmetadata")).is_err());
+    assert!(parse(&format!("{source}\n[permissions.optional]\nlist = [\"mod_provider\"]")).is_err());
+}

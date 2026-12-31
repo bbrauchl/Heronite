@@ -47,7 +47,7 @@ impl Area {
             "files" => Self::Files,
             "network" | "settings" => Self::Internet,
             "library" => Self::Library,
-            "launch" | "downloads" => Self::Games,
+            "launch" | "downloads" | "mod_provider" => Self::Games,
             "auth" => Self::Accounts,
             "background" | "memory" => Self::Background,
             "system" => Self::Computer,
@@ -144,6 +144,19 @@ pub fn summary(m: &Manifest) -> Vec<PermissionItem> {
     use RiskLevel::*;
     let p = &m.permissions;
     let mut out = Vec::new();
+    if let Some(provider) = &p.mod_provider {
+        let access = if provider.metadata.is_empty() {
+            "file names only".to_string()
+        } else {
+            format!("file names and the contents of {}", provider.metadata.join(", "))
+        };
+        out.push(item(
+            "mod_provider",
+            High,
+            "Chooses mod options and which files a game will load",
+            format!("reads {access} in mods you install for matching games, including local folders. Mods may contain executable code"),
+        ));
+    }
     for h in &p.network.hosts {
         let what = if h.subdomains { format!("any address under {}", h.host) } else { h.host.clone() };
         let detail = if h.http { "the public internet, also over plain http" } else { "the public internet, https only" };
@@ -750,6 +763,14 @@ fn escalations(old: &Manifest, new: &Manifest) -> Vec<PermissionItem> {
     use RiskLevel::*;
     let (o, n) = (&old.permissions, &new.permissions);
     let mut out = Vec::new();
+    if o.mod_provider.is_some() && n.mod_provider.is_some() && o.mod_provider != n.mod_provider {
+        out.push(item(
+            "mod_provider:changed",
+            High,
+            "Changes which games or mod files it can inspect",
+            "review its mod installation access",
+        ));
+    }
     // A full-width widget can be present across desktop pages. Moving
     // into a new region waits for approval even if it had widgets before.
     for target in [WidgetTarget::Toolbar, WidgetTarget::Footer] {

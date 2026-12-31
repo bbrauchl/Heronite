@@ -375,6 +375,12 @@ impl ExtManager {
         self.manifests.read().values().any(|m| m.permissions.library.read.contains(&LibraryReadScope::Hidden))
     }
 
+    /// Registered installers in deterministic extension id order. Disabled
+    /// extensions are unregistered. Never hold the manifest lock during JS.
+    pub fn mod_providers(&self) -> Vec<(String, crate::manifest::ModProvider)> {
+        self.manifests.read().iter().filter_map(|(id, m)| Some((id.clone(), m.permissions.mod_provider.clone()?))).collect()
+    }
+
     /// The manifest of registered extension `id`.
     pub fn manifest(&self, id: &str) -> Option<Manifest> {
         self.manifests.read().get(id).cloned()

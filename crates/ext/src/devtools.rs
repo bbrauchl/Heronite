@@ -273,6 +273,9 @@ fn handler_warnings(pkg: &ExtPackage, exports: &[String]) -> Vec<String> {
     if m.permissions.background.is_some() && !has("backgroundTick") {
         out.push("it asks to run in the background but exports no backgroundTick()".into());
     }
+    if m.permissions.mod_provider.is_some() && !has("onModInstall") {
+        out.push("it declares a mod provider but exports no onModInstall({ name, entries }, ctx)".into());
+    }
     let l = &m.permissions.launch;
     if (l.hook || l.veto) && !has("onBeforeLaunch") {
         out.push("it asks for launch.hook or launch.veto but exports no onBeforeLaunch({ game, key })".into());

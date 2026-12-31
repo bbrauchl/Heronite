@@ -9,6 +9,7 @@ mod links;
 mod load;
 mod loaders;
 mod probe;
+mod providers;
 mod steam;
 mod updates;
 

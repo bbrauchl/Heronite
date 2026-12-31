@@ -79,8 +79,18 @@ fn install_archive(env: &JobEnv, path: &Path, build: Build) -> Result<Built, Str
                     ),
                     false,
                 );
+                Plan::Auto
+            } else {
+                super::providers::plan(
+                    env.extensions.as_deref(),
+                    &staged,
+                    &entry,
+                    replace.as_deref().and_then(|id| list.get(id)),
+                    env.game.steam_app_id.as_deref(),
+                    &env.game.title,
+                    &format!("{}:{}", env.game.runner, env.game.app_name),
+                )?
             }
-            Plan::Auto
         }
     };
 
@@ -471,6 +481,7 @@ mod tests {
         let root = ModsRoot::default_for(&paths);
         let (tx, _rx) = futures::channel::mpsc::unbounded();
         JobEnv {
+            extensions: None,
             id: 1,
             key: key.into(),
             tx,

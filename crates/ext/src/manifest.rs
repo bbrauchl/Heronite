@@ -548,9 +548,83 @@ pub fn list_key_of(key: &str) -> Option<&'static str> {
     LIST_KEYS.into_iter().find(|list| key.strip_prefix(list).is_some_and(|rest| rest.starts_with('.') && rest.len() > 1))
 }
 
+/// An install-time reader for a specific mod format. Only the named
+/// metadata files are sent as text. All other entries are names and kinds.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModProvider {
+    pub api: u32,
+    #[serde(default, deserialize_with = "metadata_names")]
+    pub metadata: Vec<String>,
+    #[serde(default)]
+    pub steam_ids: Vec<String>,
+    #[serde(default)]
+    pub products: Vec<String>,
+    #[serde(default)]
+    pub titles: Vec<String>,
+    #[serde(default)]
+    pub opaque_folders: Vec<String>,
+}
+
+fn metadata_names<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Names {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match Names::deserialize(d)? {
+        Names::One(name) => vec![name],
+        Names::Many(names) => names,
+    })
+}
+
+impl ModProvider {
+    fn check(&self) -> Result<(), ExtError> {
+        let valid_name = |s: &str| {
+            !s.is_empty() && s.len() <= 96 && !s.starts_with('.') && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+        };
+        if self.api != 1 {
+            return Err(err("permissions.mod_provider needs api = 1"));
+        }
+        if self.metadata.len() > 8
+            || self.metadata.iter().any(|name| {
+                !valid_name(name)
+                    || !matches!(
+                        name.rsplit_once('.').map(|(_, ext)| ext),
+                        Some("ini" | "json" | "toml" | "xml" | "txt" | "yaml" | "yml" | "cfg")
+                    )
+            })
+        {
+            return Err(err("permissions.mod_provider accepts up to eight simple text metadata filenames"));
+        }
+        if !(1..=512).contains(&(self.steam_ids.len() + self.products.len() + self.titles.len())) {
+            return Err(err("permissions.mod_provider needs 1 to 512 Steam ids, products or titles"));
+        }
+        for product in &self.products {
+            if !product.split_once(':').is_some_and(|(runner, app)| valid_name(runner) && valid_name(app)) {
+                return Err(err("permissions.mod_provider.products needs exact runner:app identifiers"));
+            }
+        }
+        for id in &self.steam_ids {
+            if id.parse::<u32>().is_err() || id.starts_with(['+', '0']) {
+                return Err(err("permissions.mod_provider.steam_ids needs positive decimal Steam ids"));
+            }
+        }
+        for title in &self.titles {
+            line("permissions.mod_provider.titles", title, 200)?;
+        }
+        if self.opaque_folders.len() > 32 || self.opaque_folders.iter().any(|s| !valid_name(s)) {
+            return Err(err("permissions.mod_provider.opaque_folders accepts up to 32 simple directory names"));
+        }
+        Ok(())
+    }
+}
+
 /// `[permissions]`, checked.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Permissions {
+    pub mod_provider: Option<ModProvider>,
     pub network: NetworkPermission,
     pub files: FilesPermission,
     pub library: LibraryPermission,
@@ -595,6 +669,7 @@ impl Permissions {
             keys.push("library.remove".to_owned());
         }
         for (on, name) in [
+            (self.mod_provider.is_some(), "mod_provider"),
             (self.launch.observe, "launch.observe"),
             (self.launch.hook, "launch.hook"),
             (self.launch.veto, "launch.veto"),
@@ -1290,6 +1365,7 @@ struct RawActivation {
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct RawPermissions {
+    mod_provider: Option<ModProvider>,
     #[serde(default)]
     network: Option<RawNetwork>,
     #[serde(default)]
@@ -1701,7 +1777,11 @@ fn permissions(ext_id: &str, raw: RawPermissions) -> Result<Permissions, ExtErro
         None => None,
     };
 
+    if let Some(provider) = &raw.mod_provider {
+        provider.check()?;
+    }
     let mut permissions = Permissions {
+        mod_provider: raw.mod_provider,
         network,
         files,
         library,
@@ -1735,6 +1815,9 @@ fn permissions(ext_id: &str, raw: RawPermissions) -> Result<Permissions, ExtErro
     let mut optional = Vec::new();
     for key in raw.optional.map(|o| o.list).unwrap_or_default() {
         let key = key.trim().to_owned();
+        if key == "mod_provider" {
+            return Err(err("permissions.mod_provider must be approved at install time"));
+        }
         if !keys.contains(&key) {
             return Err(err(format!("permissions.optional.list: \"{}\" names no permission this manifest asks for", shown(&key))));
         }
