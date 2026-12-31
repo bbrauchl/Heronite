@@ -96,7 +96,11 @@ for restoration. It preserves the Linux setting when saving the list.
 ## Proposed extension boundary
 
 Today the installers and site integrations are native. The
-[mod provider proposal](extension/mod-providers.md) covers installation
+[source provider proposal](extension/source-providers.md) covers finding
+a mod, downloading a specific file and checking it for updates. A local
+archive or folder skips this step.
+
+The [mod provider proposal](extension/mod-providers.md) covers installation
 and configuration of one mod.
 
 1. A provider declares the games and formats it supports. Heronite offers
@@ -115,5 +119,6 @@ same boundary can support choices without changing the host's load order.
 The [deployment provider proposal](extension/deployment-providers.md)
 covers decisions that depend on the enabled order, such as numbering PAK
 files or generating a shared loader configuration. A single extension
-can offer both contributions. Heronite combines the results for each
-game before mounting or placing any files.
+can offer any combination of these contributions. Heronite combines the
+deployment plans for each game before mounting or placing any files.
+The player's choice of FUSE mode affects only that final mounting step.
