@@ -62,7 +62,11 @@ fn install_archive(env: &JobEnv, path: &Path, build: Build) -> Result<Built, Str
 
     let plan = match staged.fomod.as_deref() {
         Some(root) => {
-            let mod_dirs = list.enabled().filter(|m| replace.as_deref() != Some(m.id.as_str())).map(|m| dirs.mod_dir(&m.id)).collect();
+            let mod_dirs = heronite_mods::layers::enabled_layers(&list)
+                .iter()
+                .filter(|layer| replace.as_deref() != Some(layer.entry.id.as_str()))
+                .map(|layer| layer.path(&dirs))
+                .collect();
             let state = file_state(found.dir.clone(), profile.mod_root.clone(), mod_dirs);
             ask_installer(env, root, &mut entry, state, previous.as_ref())?
         }
@@ -419,8 +423,11 @@ impl ModsService {
 
 #[cfg(test)]
 mod tests {
-    use super::file_state;
+    use super::{facts, file_state, JobEnv};
+    use heronite_data::sideload::{self, SideloadPlatform, SideloadSpec};
+    use heronite_data::DataPaths;
     use heronite_mods::fomod::FileState;
+    use heronite_mods::ModsRoot;
 
     #[test]
     fn installer_conditions_see_the_game_and_the_enabled_mods_whatever_the_case() {
@@ -436,5 +443,51 @@ mod tests {
         assert_eq!(state("skse\\plugins\\Engine.dll"), FileState::Active);
         assert_eq!(state("Update.esm"), FileState::Missing);
         assert_eq!(state(""), FileState::Missing);
+    }
+
+    fn install_job(root_dir: &std::path::Path) -> JobEnv {
+        let paths = DataPaths::at(root_dir);
+        sideload::save_game(
+            &paths,
+            &SideloadSpec {
+                app_name: "test".into(),
+                title: "Test Game".into(),
+                executable: root_dir.join("missing").join("game").display().to_string(),
+                platform: SideloadPlatform::Linux,
+                art_cover: String::new(),
+                art_square: String::new(),
+                browser_url: String::new(),
+                custom_user_agent: String::new(),
+                launch_full_screen: false,
+                run_as: None,
+                install: false,
+                install_folder: String::new(),
+                command: String::new(),
+            },
+        )
+        .unwrap();
+        let key = "sideload_test";
+        let game = facts::find_game(&paths, key).unwrap();
+        let root = ModsRoot::default_for(&paths);
+        let (tx, _rx) = futures::channel::mpsc::unbounded();
+        JobEnv {
+            id: 1,
+            key: key.into(),
+            tx,
+            cancel: Default::default(),
+            shared: std::sync::Arc::new(super::super::edit::GameShared::new()),
+            root,
+            paths,
+            game: game.into(),
+            account: None,
+        }
+    }
+
+    #[test]
+    fn a_missing_game_directory_stops_the_job_before_staging() {
+        let temp = tempfile::tempdir().unwrap();
+        let env = install_job(temp.path());
+        assert!(env.require_game_dir().is_err());
+        assert!(!env.root.game(&env.key).list_file().exists());
     }
 }
