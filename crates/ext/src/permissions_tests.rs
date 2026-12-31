@@ -607,20 +607,7 @@ fn unlocking_while_playing_is_a_low_line_that_waits_for_the_user() {
 
 #[test]
 fn mod_installers_have_explicit_sensitive_access_scoped_to_their_manifest() {
-    let source = r#"api = 1
-id = "demo"
-name = "Demo installer"
-version = "1.0.0"
-author = "Heronite contributors"
-license = "GPL-3.0-only"
-description = "Fixture for permission and product matching tests."
-main = "main.js"
-[permissions.mod_provider]
-api = 1
-metadata = "modinfo.ini"
-steam_ids = ["582010"]
-titles = ["Monster Hunter Rise"]
-"#;
+    let source = include_str!("../../../docs/extension/examples/fluffy/extension.toml");
     let installer = parse(source).unwrap();
     let access = summary(&installer);
     assert_eq!(access.len(), 1);

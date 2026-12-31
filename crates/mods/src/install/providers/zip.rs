@@ -96,7 +96,11 @@ impl Overlay {
     fn rules(root: &Path, profile: &Profile, game: Option<&Path>, package: &Package) -> Vec<CopyRule> {
         match package.install_folder.as_deref() {
             Some(folder) => layout::custom(root, profile, game, folder),
-            None => layout::auto(root, profile, game, &package.source),
+            None => {
+                let mut rules = layout::auto(root, profile, game, &package.source);
+                super::prepare_automatic(profile, package, &mut rules);
+                rules
+            }
         }
     }
 }

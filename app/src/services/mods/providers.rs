@@ -3,7 +3,7 @@
 use heronite_ext::{manifest::ModProvider, ExtManager, InvokeOptions};
 use heronite_i18n::tr;
 use heronite_mods::{
-    games,
+    fluffy, games,
     install::{Plan, Staged},
     providers, ModSource, Package,
 };
@@ -41,9 +41,10 @@ pub(super) fn plan(
         return Ok(Plan::Auto);
     }
     // Never downgrade a managed package to a ZIP because its provider
-    // disappeared.
+    // disappeared. Legacy multi-option installs used the built-in reader.
     let required = previous.and_then(|p| match &p.provider {
         Some(provider) => provider.extension(),
+        None if p.components.is_some() => Some("fluffy"),
         None => None,
     });
     if let Some(manager) = manager {
@@ -71,6 +72,11 @@ pub(super) fn plan(
     if let Some(id) = required {
         return Err(tr!("Enable the {id} extension to install this mod.", id = id));
     }
+    // Protect new installs on previously supported games too. A bundle
+    // flattened into a plain ZIP can activate mutually incompatible options.
+    if fluffy::supported(steam_id, title) && fluffy::has_manifest(&staged.root) {
+        return Err(tr!("Enable the {id} extension to install this mod.", id = "Fluffy"));
+    }
     Ok(Plan::Auto)
 }
 
@@ -78,25 +84,13 @@ pub(super) fn plan(
 mod tests {
     use super::*;
 
+    fn matches_game(spec: &ModProvider, id: Option<&str>, title: &str) -> bool {
+        game_match(spec, id, title, "").is_some()
+    }
+
     #[test]
     fn product_matches_are_scoped_and_do_not_expose_personal_titles() {
-        let m = heronite_ext::manifest::parse(
-            r#"api = 1
-id = "demo"
-name = "Demo installer"
-version = "1.0.0"
-author = "Heronite contributors"
-license = "GPL-3.0-only"
-description = "Fixture for permission and product matching tests."
-main = "main.js"
-[permissions.mod_provider]
-api = 1
-metadata = "modinfo.ini"
-steam_ids = ["582010"]
-titles = ["Monster Hunter Rise"]
-"#,
-        )
-        .unwrap();
+        let m = heronite_ext::manifest::parse(include_str!("../../../../docs/extension/examples/fluffy/extension.toml")).unwrap();
         let mut spec = m.permissions.mod_provider.unwrap();
         spec.products.push("gog:123".into());
         assert_eq!(game_match(&spec, None, "Private", "gog:123"), Some(serde_json::json!({"product":"gog:123"})));
@@ -109,6 +103,22 @@ titles = ["Monster Hunter Rise"]
     }
 
     #[test]
+    fn fluffy_profile_matches_known_games_and_respects_explicit_ids() {
+        let m = heronite_ext::manifest::parse(include_str!("../../../../docs/extension/examples/fluffy/extension.toml")).unwrap();
+        let spec = m.permissions.mod_provider.unwrap();
+        for game in games::KNOWN.iter().filter(|game| fluffy::supported(None, game.name)) {
+            for id in game.steam_app_ids {
+                assert!(matches_game(&spec, Some(id), "Edited"), "{id}");
+            }
+            for name in game.titles.iter().copied().chain([game.name]) {
+                assert!(matches_game(&spec, None, name), "{name}");
+            }
+        }
+        assert!(!matches_game(&spec, Some("489830"), "Monster Hunter Rise"));
+        assert!(matches_game(&spec, None, "MONSTER HUNTER RISE™ Deluxe Edition"));
+    }
+
+    #[test]
     fn missing_provider_preserves_existing_layers_and_leaves_other_zips_alone() {
         let temp = tempfile::tempdir().unwrap();
         let staged = Staged { root: temp.path().into(), owned: false, fomod: None };
@@ -117,5 +127,8 @@ titles = ["Monster Hunter Rise"]
         let old = Package { provider: Some(providers::Provider::Extension("demo".into())), ..Default::default() };
         assert!(detect(Some(&old), "489830").is_err());
         assert!(matches!(detect(None, "2246340"), Ok(Plan::Auto)));
+        std::fs::write(temp.path().join("MODINFO.ini"), "Name=A").unwrap();
+        assert!(detect(None, "2246340").is_err());
+        assert!(matches!(detect(None, "489830"), Ok(Plan::Auto)));
     }
 }

@@ -1,0 +1,6 @@
+{
+  "Combines mods and speeds up folder lookups by reporting one link per directory.": "Fasst Mods zusammen und beschleunigt die Ordnersuche, indem pro Ordner eine Verknüpfung gemeldet wird.",
+  "Combines enabled mods into one layer at launch for faster file lookups.": "Fasst aktive Mods beim Start in einer Ebene zusammen, damit Dateien schneller gefunden werden.",
+  "Deployment backend": "Bereitstellungsmethode",
+  "Mounts each layer separately. File lookups can be slower with many mods.": "Bindet jede Ebene einzeln ein. Bei vielen Mods kann die Dateisuche länger dauern."
+}

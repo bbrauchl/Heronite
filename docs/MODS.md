@@ -43,3 +43,89 @@ and installer settings. Multiple packages can contribute to one mod.
 Internally, a **layer** is a game-relative file tree. Heronite keeps the
 files for optional components separate so a player can change selections
 without reinstalling. A simple overlay contributes a single tree.
+
+Install and enable the [Fluffy extension](extension/examples/fluffy) to
+import or update Fluffy packages in this build. Previously installed options
+and loadouts work even when the extension is disabled.
+
+## Fluffy PAK compatibility
+
+**Bare PAKs are a Fluffy compatibility case.** A supported game's PAK rules
+also apply to a standalone `.pak` or a ZIP without `modinfo.ini` containing
+a PAK at the payload root or directly under `pak_mods/`. An inherited ZIP
+folder leaves these files available to Fluffy. Explicit ZIP destinations
+opt out, including an explicit game-root destination. PAKs inside unrelated
+subdirectories, FOMOD placements and Thunderstore packages keep their paths.
+Games without a PAK profile, including Monster Hunter World, skip allocation.
+
+Heronite rebuilds the PAK filenames on **every launch**. No refresh or
+reinstallation is needed after a game update. Numbers follow active layer
+order, then case-insensitive source path within each layer.
+Fixed placements and persistent writes also reserve slots. The stored mod
+files keep their original names.
+
+`pak_mods/` is an optional folder where REFramework looks for additional
+archives. Heronite follows Fluffy's naming convention in that folder.
+For example, `Cape.pak` becomes `pak_mods/x0000-Cape.pak` even if the game
+already has 15 official patches. If the highest existing prefix is `x0004-`,
+Heronite starts at `x0005-`. It replaces a previous prefix on an imported
+PAK when assigning the new number. REFramework builds that read files in
+directory listing order may load PAKs in a different order than their names
+suggest.
+
+The Fluffy provider chooses placement automatically on every launch. It
+uses `pak_mods/` only when the game supports it, the active `dinput8.dll`
+supports directory loading and `IntegrityCheckBypass_LoadPakDirectory` is
+enabled in `re2_fw_config.txt`. The lookup includes active layers and
+persistent game writes. With an older or missing loader, a missing setting
+or directory loading turned off, Heronite uses numbered patches at the
+game root. For example, Wilds sub-patch 015 is followed by
+`re_chunk_000.pak.sub_000.pak.patch_016.pak`. Heronite creates no dummy
+patches and leaves REFramework's settings untouched.
+
+PAK conflicts use shared asset IDs.
+The details show the competing archives when asset paths are unavailable.
+
+## Provider boundary
+
+- [Mod providers](extension/mod-providers.md) describe options and layers
+  from a staged archive listing. The native builder in `install/providers/`
+  validates the plan and builds into a temporary package directory. A recognized but invalid package reports an error.
+  The core owns cancellation cleanup, replacement, registration and order.
+- `catalog.rs` builds the Installed view. `layers.rs` resolves switches,
+  pauses and requirements. `order.rs` maintains the single ordered list.
+  Legacy JSON keys and component storage paths remain readable.
+- Provider-specific target names belong in a deployment planner. Fluffy
+  resolves PAKs and store-specific loose-file conversions here. Conflict
+  analysis and deployment consume the same game-relative mapping.
+- `apply.rs` passes the resolved layer order and planner to deployment.
+  Linux selects a `DeploymentBackend` per game. Windows uses a journal to track files placed in the game directory
+  and restore originals after play. Keep provider rules out of deployment.
+
+A new provider should define its game matches, stable option keys and file mappings. Test replacement, inactive slots,
+conflict reporting and deployment against the same root-relative trees.
+
+## Linux deployment
+
+Choose **Mods → Game → Deployment backend** while the game is stopped.
+The choice belongs to the game (`deploymentBackend` in `mods.json`).
+Switching backends keeps the same loadouts, priority order and Overwrite files.
+
+- **consolidated + static_nlink** uses fuse-overlayfs with one mod directory and reports
+  a link count of one for directories to avoid counting subdirectories.
+- **consolidated fuse-overlayfs** uses the same tree with ordinary directory
+  link counts. Try it if a tool relies on those counts.
+- **fuse-overlayfs** is the default and supplies one lower directory per enabled layer. This can
+  reduce preparation for a few large mods. A layer that needs provider-specific
+  filenames still gets its own temporary tree.
+
+The FUSE choices share the existing FUSE checks and fuse-overlayfs download.
+When consolidating, Heronite resolves provider mappings, merges directories
+in load order and keeps the last entry at each exact path. It links winning
+files into `.layers/000` and copies files when hard links are unavailable.
+It removes this temporary tree after play and rebuilds it at launch to
+reflect package replacements, priority changes and game updates. Never edit
+the links directly because they share file contents with installed packages.
+
+The game is the lowest read-only layer and Overwrite is the writable top
+layer.

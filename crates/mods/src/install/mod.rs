@@ -12,6 +12,7 @@ use std::sync::atomic::AtomicBool;
 
 use heronite_i18n::tr;
 
+use crate::fluffy;
 use crate::fsutil::{entries, remove_any};
 use crate::games::Profile;
 use crate::model::{ModEntry, ModList};
@@ -56,6 +57,7 @@ pub fn looks_misplaced(mod_dir: &Path, game_dir: &Path, profile: &Profile) -> bo
         game.contains(&lower)
             || (!first.is_empty() && lower == first)
             || profile.markers.iter().any(|m| m.eq_ignore_ascii_case(name))
+            || (!is_dir && profile.paks.is_some() && fluffy::paks::is_pak(name))
             || (*is_dir && lower == "bepinex")
             || (!is_dir && is_proxy_dll(name) && exe_at_root())
     };
@@ -242,6 +244,38 @@ mod tests {
     static NO: AtomicBool = AtomicBool::new(false);
 
     #[test]
+    fn zip_inheritance_rebuilds_only_automatic_paths_and_preserves_the_layer_slot() {
+        let mut e = env("2246340");
+        put(e.src.join("cape.pak"), "cape");
+        put(e.src.join("data.bin"), "other");
+        let staged = e.folder();
+        let mut list = ModList::new("g", "Wilds");
+        let mut package = entry("simple");
+        package.archive = Some("simple.zip".into());
+        let detect = |package: &ModEntry| providers::tests::fluffy(&staged, package);
+        let install = |e: &Env, list: &mut ModList, package: ModEntry, replace: Option<&str>| {
+            commit(&e.ctx(), list, &staged, detect(&package).unwrap(), package, replace, &NO).unwrap()
+        };
+        let id = install(&e, &mut list, package, None);
+        let order = list.layer_order.clone();
+        e.profile.mod_root = "my/mods".into();
+        let mut updated = list.get(&id).unwrap().clone();
+        assert!(providers::Zip::configurable(&updated));
+        install(&e, &mut list, updated.clone(), Some(&id));
+        assert_eq!(e.files(&id), ["cape.pak", "my/mods/data.bin"]);
+        updated.install_folder = Some("custom".into());
+        install(&e, &mut list, updated.clone(), Some(&id));
+        assert_eq!(e.files(&id), ["custom/cape.pak", "custom/data.bin"]);
+        assert_eq!(list.layer_order, order);
+        put(e.src.join("modinfo.ini"), "Name=Cape");
+        assert!(detect(&updated).is_err());
+        updated.install_folder = None;
+        install(&e, &mut list, updated, Some(&id));
+        assert!(!providers::Zip::configurable(list.get(&id).unwrap()));
+        assert_eq!(crate::layers::enabled_layers(&list).len(), 1);
+    }
+
+    #[test]
     fn overlay_settings_accept_directories_and_supported_containers() {
         let e = env("123");
         let mut m = entry("test");
@@ -289,6 +323,211 @@ mod tests {
         assert_eq!(fs::read(layers[0].path(&e.dirs).join("Data/sub/a.bin")).unwrap(), b"mod");
         assert!(options::select_part(&mut saved, &id, "base", false));
         assert!(crate::layers::enabled_layers(&saved).is_empty());
+    }
+
+    #[test]
+    fn world_fluffy_options_keep_nativepc_and_root_loader_files() {
+        let e = env("582010");
+        let mut list = ModList::new("g", "Monster Hunter: World");
+        assert!(fluffy::supported(Some("582010"), &list.title));
+        assert!(e.profile.paks.is_none());
+        put(e.src.join("Pack/Base/modinfo.ini"), "Name=Armor\nAuthor=Hunter\nVersion=2");
+        put(e.src.join("Pack/Base/nativePC/pl/armor.mod3"), "base");
+        put(e.src.join("Pack/Base/loader.dll"), "loader");
+        put(e.src.join("Pack/Color/modinfo.ini"), "Name=Blue\nAddonFor=Armor");
+        put(e.src.join("Pack/Color/nativePC/pl/armor.tex"), "blue");
+        let parts = providers::tests::fluffy(&e.folder(), &entry("Pack")).unwrap();
+        let id = commit(&e.ctx(), &mut list, &e.folder(), parts, entry("Pack"), None, &NO).unwrap();
+        assert_eq!(list.get(&id).unwrap().layer_policy, Some(crate::order::LayerPolicy::Flattened));
+        let groups = options::groups(&list);
+        assert_eq!(groups.len(), 1);
+        let rows = &groups[0].rows;
+        assert_eq!(rows[0].part.author.as_deref(), Some("Hunter"));
+        assert_eq!(rows[0].part.version.as_deref(), Some("2"));
+        assert_eq!((rows[1].part.name.as_str(), rows[1].depth), ("Blue", 1));
+        assert!(options::select_part(&mut list, &id, "Pack/Base", true));
+        assert!(options::select_part(&mut list, &id, "Pack/Color", true));
+        let layers: Vec<_> = crate::layers::enabled_layers(&list).iter().map(|layer| layer.path(&e.dirs)).collect();
+        let deployed = crate::journal_deploy::deploy(&e.dirs, &e.game, &layers).unwrap();
+        assert_eq!(fs::read(e.game.join("nativePC/pl/armor.mod3")).unwrap(), b"base");
+        assert_eq!(fs::read(e.game.join("nativePC/pl/armor.tex")).unwrap(), b"blue");
+        assert_eq!(fs::read(e.game.join("loader.dll")).unwrap(), b"loader");
+        assert!(!e.game.join("modinfo.ini").exists());
+        assert!(!e.game.join("pak_mods").exists());
+        deployed.restore().unwrap();
+    }
+
+    #[test]
+    fn fluffy_bundle_choices_previews_and_presets_survive_reinstallation() {
+        let e = env("1446780");
+        put(e.game.join("natives/STM/model.tex"), "original");
+        put(e.src.join("Pack/Costumes/ModInfo.INI"), "Name=Costumes\nNameAsBundle=Costume options\nDummyMod=True");
+        put(e.src.join("Pack/Blue/modinfo.ini"), "Name=Blue\nAddonFor=Costumes\nScreenshot=Blue.tga\nDescription=One\\nTwo");
+        put(e.src.join("Pack/Blue/natives/stm/model.tex"), "blue");
+        image::RgbImage::from_pixel(2, 2, image::Rgb([0, 0, 255])).save(e.src.join("Pack/Blue/Blue.tga")).unwrap();
+        put(e.src.join("Pack/Red/modinfo.ini"), "Name=Red\nAddonFor=Costumes\nRequires=Core\nMenuPriority=5");
+        put(e.src.join("Pack/Red/natives/STM/model.tex"), "red");
+        image::RgbImage::from_pixel(2, 2, image::Rgb([255, 0, 0])).save(e.src.join("Pack/Red/screenshot.png")).unwrap();
+        let source = if heronite_installer::exec::which_any(&["zip"]).is_some()
+            && heronite_installer::exec::which_any(&["unzip", "7z", "7za", "7zz", "bsdtar"]).is_some()
+        {
+            let zip = e._t.path().join("costumes.zip");
+            let status = std::process::Command::new("zip").args(["-qr"]).arg(&zip).arg("Pack").current_dir(&e.src).status().unwrap();
+            assert!(status.success());
+            Source::Archive(zip)
+        } else {
+            Source::Folder(e.src.clone())
+        };
+        let staged = stage(&e.dirs, &source, &NO).unwrap();
+        let mut list = ModList::new("g", "Rise");
+        let plan = || providers::tests::fluffy(&staged, &entry("Costume archive")).unwrap();
+        let id = commit(&e.ctx(), &mut list, &staged, plan(), entry("Pack"), None, &NO).unwrap();
+        assert_eq!(crate::layers::enabled_layers(&list).len(), 0, "options start off");
+        let groups = options::groups(&list);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].name, "Costume options");
+        assert_eq!(
+            groups[0].rows.iter().map(|row| (row.part.name.as_str(), row.depth)).collect::<Vec<_>>(),
+            [("Costumes", 0), ("Red", 1), ("Blue", 1)]
+        );
+        for row in &groups[0].rows[1..] {
+            let preview = row.part.preview(&e.dirs, &id, row.index).unwrap();
+            assert_eq!(image::open(preview).unwrap().width(), 2);
+        }
+        let package = list.get_mut(&id).unwrap();
+        assert_eq!(package.components.as_ref().unwrap()[0].description.as_deref(), Some("One\nTwo"));
+        assert!(options::select(package, "Pack/Blue", true));
+        assert!(options::select(package, "Pack/Red", true));
+        let chosen = crate::layers::enabled_layers(&list);
+        assert_eq!(chosen.iter().map(|layer| layer.name()).collect::<Vec<_>>(), ["Blue"], "Red requires Core");
+        let selected = chosen[0].path(&e.dirs);
+        assert_eq!(fs::read_to_string(selected.join("natives/STM/model.tex")).unwrap(), "blue");
+        assert!(!selected.join("modinfo.ini").exists());
+        assert!(!selected.join("Blue.tga").exists());
+
+        list.mods.push(ModEntry { id: "core".into(), ..entry("Core") });
+        fs::create_dir_all(e.dirs.mod_dir("core")).unwrap();
+        assert_eq!(crate::layers::enabled_layers(&list).iter().map(|layer| layer.name()).collect::<Vec<_>>(), ["Blue", "Red", "Core"]);
+        let [blue, red, core] = crate::order::installed_ids(&list).try_into().unwrap();
+        assert!(!crate::order::move_layers(&mut list, std::slice::from_ref(&core), std::slice::from_ref(&red), false));
+        assert!(crate::order::move_layers(&mut list, std::slice::from_ref(&core), std::slice::from_ref(&blue), false));
+        assert_eq!(list.layer_order, [core, blue, red]);
+        list.loadouts.push(crate::loadout::Loadout::capture("Costumes".into(), &list));
+        let next = ModEntry { id: "pack-v2".into(), ..entry("Pack") };
+        let new_id = commit(&e.ctx(), &mut list, &staged, plan(), next, Some(&id), &NO).unwrap();
+        assert!(!e.dirs.mod_dir(&id).exists());
+        assert_eq!(store::load(&e.dirs), list);
+        let package = list.get_mut(&new_id).unwrap();
+        assert!(options::select(package, "Pack/Blue", false));
+        assert!(options::select(package, "Pack/Blue", true));
+        assert_eq!(crate::layers::enabled_layers(&list).iter().map(|layer| layer.name()).collect::<Vec<_>>(), ["Core", "Blue", "Red"]);
+        let saved = list.loadouts[0].clone();
+        saved.apply(&mut list);
+        assert_eq!(crate::layers::enabled_layers(&list).iter().map(|layer| layer.name()).collect::<Vec<_>>(), ["Core", "Blue", "Red"]);
+        let paths = crate::layers::enabled_layers(&list).iter().map(|layer| layer.path(&e.dirs)).collect::<Vec<_>>();
+        let layer_files = crate::journal_deploy::deploy(&e.dirs, &e.game, &paths).unwrap();
+        assert_eq!(fs::read_to_string(e.game.join("natives/STM/model.tex")).unwrap(), "red");
+        layer_files.restore().unwrap();
+        assert_eq!(fs::read_to_string(e.game.join("natives/STM/model.tex")).unwrap(), "original");
+    }
+
+    #[test]
+    fn bundled_preview_headers_are_visible_without_installable_layers() {
+        let e = env("1446780");
+        put(e.src.join("Info/modinfo.ini"), "Name=-0- Basic files\nNameAsBundle=Armor\nScreenshot=cover.png");
+        image::RgbImage::new(2, 2).save(e.src.join("Info/cover.png")).unwrap();
+        put(e.src.join("Helm/modinfo.ini"), "Name=-1- Helm 01\nNameAsBundle=Armor");
+        put(e.src.join("Helm/natives/STM/model.tex"), "armor");
+
+        let mut list = ModList::new("g", "Rise");
+        let plan = || providers::tests::fluffy(&e.folder(), &entry("Armor")).unwrap();
+        let first = commit(&e.ctx(), &mut list, &e.folder(), plan(), entry("Natural"), None, &NO).unwrap();
+        let second = commit(&e.ctx(), &mut list, &e.folder(), plan(), entry("Origin"), None, &NO).unwrap();
+        assert!(options::select_part(&mut list, &first, "Helm", true));
+        assert!(!options::select_part(&mut list, &first, "Info", true));
+        list.hidden_option_archives.insert(first.clone());
+        store::save(&e.dirs, &list).unwrap();
+        let saved = store::load(&e.dirs);
+        assert!(saved.hidden_option_archives.contains(&first));
+        let groups = options::groups(&saved);
+        assert_eq!(groups.len(), 1);
+        let rows = &groups[0].rows;
+        assert_eq!(
+            rows.iter().map(|row| row.part.name.as_str()).collect::<Vec<_>>(),
+            ["-0- Basic files", "-0- Basic files", "-1- Helm 01", "-1- Helm 01"]
+        );
+        for (row, id) in rows.iter().zip([&first, &second]) {
+            assert!(row.part.dummy);
+            assert!(row.part.preview(&e.dirs, id, row.index).unwrap().is_file());
+            assert!(!options::part_dir(&e.dirs.mod_dir(id), row.index).join("files").exists());
+        }
+        let visible = options::filter_rows(rows, |row| !saved.hidden_option_archives.contains(&row.entry.id));
+        assert_eq!(visible.iter().map(|row| row.entry.id.as_str()).collect::<Vec<_>>(), [second.as_str(), second.as_str()]);
+        let layers = crate::layers::enabled_layers(&saved);
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].name(), "-1- Helm 01");
+        assert_eq!(layers[0].entry.id, first);
+    }
+
+    #[test]
+    fn an_archive_with_only_a_preview_keeps_automatic_file_placement() {
+        let mut e = env("1446780");
+        e.profile.mod_root = "CustomMods".into();
+        put(e.src.join("Loose Pack 1.0/custom.bin"), "ordinary loose file");
+        image::RgbImage::new(2, 2).save(e.src.join("screenshot.png")).unwrap();
+
+        let mut list = ModList::new("g", "Rise");
+        let legacy = commit(&e.ctx(), &mut list, &e.folder(), Plan::Auto, entry("Automatic"), None, &NO).unwrap();
+        let parts = providers::tests::fluffy(&e.folder(), &entry("With preview")).unwrap();
+        let imported = commit(&e.ctx(), &mut list, &e.folder(), parts, entry("With preview"), None, &NO).unwrap();
+        let layer = crate::layers::layers(list.get(&imported).unwrap()).next().unwrap();
+        let (_, part) = layer.part.expect("the package preview is available in Mods");
+        assert!(part.preview(&e.dirs, &imported, 0).unwrap().is_file());
+        let file = Path::new("CustomMods/Loose Pack 1.0/custom.bin");
+        assert_eq!(fs::read(e.dirs.mod_dir(&legacy).join(file)).unwrap(), b"ordinary loose file");
+        assert_eq!(fs::read(layer.path(&e.dirs).join(file)).unwrap(), b"ordinary loose file");
+    }
+
+    #[test]
+    fn legacy_reinstall_keeps_enabled_downloads_and_saved_choices() {
+        let e = env("1446780");
+        put(e.src.join("modinfo.ini"), "Name=Variant A\nNameAsBundle=Variants");
+        put(e.src.join("natives/STM/model.tex"), "variant");
+        let mut list = ModList::new("g", "Rise");
+        let id = commit(&e.ctx(), &mut list, &e.folder(), Plan::Auto, entry("Old variant"), None, &NO).unwrap();
+        list.loadouts.push(crate::loadout::Loadout::capture("Enabled".into(), &list));
+        list.get_mut(&id).unwrap().enabled = false;
+        list.loadouts.push(crate::loadout::Loadout::capture("Disabled".into(), &list));
+        list.get_mut(&id).unwrap().enabled = true;
+
+        let parts = providers::tests::fluffy(&e.folder(), &entry("Variant A")).unwrap();
+        let existing = list.get(&id).unwrap().clone();
+        let id = commit(&e.ctx(), &mut list, &e.folder(), parts, existing, Some(&id), &NO).unwrap();
+        assert_eq!(list.get(&id).unwrap().name, "Old variant");
+        let enabled = |list: &ModList| list.enabled().any(|entry| entry.id == id);
+        assert!(enabled(&list), "the enabled mod must stay in the overlay after reinstall");
+        let saved = store::load(&e.dirs);
+        saved.loadouts[1].apply(&mut list);
+        assert!(!enabled(&list));
+        saved.loadouts[0].apply(&mut list);
+        assert!(enabled(&list), "a loadout made before the conversion still enables the mod");
+    }
+
+    #[test]
+    fn legacy_multi_part_reinstall_keeps_its_existing_layout() {
+        let e = env("1446780");
+        for part in ["Blue", "Red"] {
+            put(e.src.join(part).join("modinfo.ini"), &format!("Name={part}\nNameAsBundle=Colors"));
+            put(e.src.join(part).join("natives/STM/model.tex"), part);
+        }
+        let mut list = ModList::new("g", "Rise");
+        let id = commit(&e.ctx(), &mut list, &e.folder(), Plan::Auto, entry("Old archive"), None, &NO).unwrap();
+        let original = e.files(&id);
+        let parts = providers::tests::fluffy(&e.folder(), &entry("Colors")).unwrap();
+        assert!(matches!(&parts, Plan::Components(_)));
+        let id = commit(&e.ctx(), &mut list, &e.folder(), parts, entry("Old archive"), Some(&id), &NO).unwrap();
+        assert_eq!(e.files(&id), original);
+        assert!(list.get(&id).is_some_and(|entry| entry.enabled && entry.components.is_none()));
     }
 
     #[test]

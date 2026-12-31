@@ -1,8 +1,14 @@
 //! Which enabled mod wins each file: the later mod of the load order does.
 
-use std::collections::{HashMap, HashSet};
+#[cfg(test)]
+mod archive_tests;
+mod archives;
+
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::catalog::InstalledMod as InstalledGroup;
+use crate::fluffy::{self, loose, paks};
+use crate::games::{self, KnownGame};
 use crate::model::ModList;
 #[cfg(test)]
 use crate::options;
@@ -23,6 +29,8 @@ pub struct ModConflicts<Id = String> {
     pub counts: ConflictCounts,
     /// Entries this one wins files from, and how many files, most files first.
     pub overrides: Vec<(Id, usize)>,
+    /// PAKs in this row sharing internal assets with another layer.
+    pub pak_files: BTreeSet<String>,
     /// Entries that win files from this one.
     pub overridden_by: Vec<(Id, usize)>,
     /// Every file of this entry is won by a later entry.
@@ -34,7 +42,7 @@ pub struct ModConflicts<Id = String> {
 
 impl<Id> ModConflicts<Id> {
     pub fn has_conflicts(&self) -> bool {
-        !self.overrides.is_empty() || !self.overridden_by.is_empty() || !self.files.is_empty()
+        !self.overrides.is_empty() || !self.overridden_by.is_empty() || !self.pak_files.is_empty() || !self.files.is_empty()
     }
 }
 
@@ -54,6 +62,9 @@ pub enum Write {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Conflicts {
     pub files: Vec<ConflictFile>,
+    /// Reported during the same scan, for effective layers only.
+    pub loader_warning: Option<loose::Warning>,
+    pub compatibility_warnings: Vec<String>,
     /// Raw archive-to-archive stats. A download may span several installed mods.
     pub per_mod: HashMap<String, ModConflicts>,
     /// Conflicts between installed mods. Standalone rows use their package ID.
@@ -121,6 +132,18 @@ impl ConflictStats {
 /// Compares the files of the enabled mods (paths compared ignoring case, as
 /// the game would see them).
 pub fn compute(dirs: &GameDirs, list: &ModList) -> Conflicts {
+    compute_for(dirs, list, games::find(None, &list.title), loose::Layout::Original, None)
+}
+
+/// Use the resolved game profile even when the user renamed a Steam game.
+pub fn compute_for(
+    dirs: &GameDirs,
+    list: &ModList,
+    known: Option<&KnownGame>,
+    layout: loose::Layout,
+    game_dir: Option<&std::path::Path>,
+) -> Conflicts {
+    let mut needs_loader = false;
     let layers = crate::layers::enabled_layers(list);
     let outputs = crate::order::output_indices(list, &layers);
     let mut mods = Vec::new();
@@ -166,8 +189,30 @@ pub fn compute(dirs: &GameDirs, list: &ModList) -> Conflicts {
         .iter()
         .map(|layer| layer_groups.get(&(layer.entry.id.as_str(), layer.part.map(|(i, _)| i))).map_or(&[][..], Vec::as_slice))
         .collect();
+    let mut numbered = Vec::new();
+    let roots: Vec<_> = layers.iter().map(|layer| layer.path(dirs)).collect();
+    use crate::deployment::Planner;
+    let planner = crate::providers::planner(known, layout, &layers);
+    let projection = game_dir.map(|dir| planner.resolve(dir, &roots, &dirs.overwrite())).transpose();
+    // Without a game directory we can still preview store-specific loose paths.
+    let fallback = if matches!(&projection, Ok(Some(_))) { loose::Layout::Original } else { layout };
+    let mut packed_paths = HashMap::new();
     for (position, layer) in layers.iter().enumerate() {
-        crate::fsutil::walk_files(&layer.path(dirs), &mut |rel, _| {
+        let renumber = known.is_some_and(|p| p.paks.is_some()) && paks::automatic(layer.entry);
+        let planned = projection.as_ref().ok().and_then(Option::as_ref).and_then(|plan| plan.get(&position));
+        fallback.walk(layer, &roots[position], |source, rel, is_file| {
+            let rel = planned.and_then(|plan| plan.get(source)).map_or(rel, String::as_str);
+            // Numbered filenames differ, but assets inside can still conflict.
+            if renumber && is_file && paks::is_pak(rel) {
+                numbered.push((position, source.to_string()));
+                if planned.is_some() {
+                    packed_paths.insert(rel.to_lowercase(), position);
+                }
+                return;
+            }
+            if !needs_loader && is_file && known.is_some_and(|game| loose::needs_loader(game, rel)) {
+                needs_loader = true;
+            }
             let file = owners.entry(rel.to_lowercase()).or_default();
             file.path = rel.to_string();
             let writers = &mut file.layers;
@@ -197,12 +242,41 @@ pub fn compute(dirs: &GameDirs, list: &ModList) -> Conflicts {
         }
     });
     if !deleted.is_empty() {
+        for (path, position) in packed_paths {
+            if deleted.contains(&path) {
+                owners.insert(path.clone(), FileOwners { path, layers: vec![position], written: Some(Write::Deleted) });
+            }
+        }
         for (path, file) in &mut owners {
             if deleted.contains(path) || path.match_indices('/').any(|(i, _)| deleted.contains(&path[..i])) {
                 file.written = Some(Write::Deleted);
             }
         }
     }
+    let mut scan = archives::scan(&layers, dirs, game_dir, numbered, &owners);
+    if let Err(error) = projection {
+        scan.warnings.push(error);
+    }
+    if let Some((game, dir)) = known.zip(game_dir) {
+        if list.active && !layers.is_empty() && fluffy::game_build::changed(game, dirs, dir) {
+            scan.warnings.insert(
+                0,
+                heronite_i18n::tr!(
+                    "Game files changed since the last modded launch. Check that your mods and loader support the current game version."
+                )
+                .into(),
+            );
+        }
+    }
+    let mut mod_paks = vec![BTreeSet::new(); mods.len()];
+    let mut group_paks = vec![BTreeSet::new(); groups.len()];
+    for (&position, names) in &scan.conflicting {
+        mod_paks[layer_archives[position] as usize].extend(names.iter().cloned());
+        for &group in memberships[position] {
+            group_paks[group].extend(names.iter().cloned());
+        }
+    }
+
     let mut over: Vec<HashMap<u32, usize>> = vec![HashMap::new(); mods.len()];
     let mut under: Vec<HashMap<u32, usize>> = vec![HashMap::new(); mods.len()];
     let mut counts = vec![0usize; mods.len()];
@@ -213,7 +287,8 @@ pub fn compute(dirs: &GameDirs, list: &ModList) -> Conflicts {
     let mut file_packages = Vec::new();
     let mut package_stats = HashMap::<(usize, u32), ConflictStats>::new();
     let loose_files = owners.values().map(|file| (&file.layers, 1, file.written.is_some()));
-    for (writers, count, masked) in loose_files {
+    let packed_files = scan.files.iter().map(|(layers, &count)| (layers, count, false));
+    for (writers, count, masked) in loose_files.chain(packed_files) {
         for (i, &lower) in writers.iter().enumerate() {
             let higher = &writers[i + 1..];
             layer_stats[lower].files += count;
@@ -287,6 +362,7 @@ pub fn compute(dirs: &GameDirs, list: &ModList) -> Conflicts {
         .map(|(i, id)| {
             let c = ModConflicts {
                 counts: ConflictCounts { mods_overridden: over[i].len(), overriding_mods: under[i].len(), ..Default::default() },
+                pak_files: std::mem::take(&mut mod_paks[i]),
                 overrides: named(&over[i], &mods),
                 overridden_by: named(&under[i], &mods),
                 fully_overridden: counts[i] > 0 && lost[i] == counts[i],
@@ -314,11 +390,20 @@ pub fn compute(dirs: &GameDirs, list: &ModList) -> Conflicts {
         };
         per_package.entry(group_ids[group].clone()).or_default().insert(mods[archive as usize].to_owned(), details);
     }
+    for (&position, names) in &scan.conflicting {
+        for &group in memberships[position] {
+            if let Some(package) = per_package.get_mut(&group_ids[group]).and_then(|m| m.get_mut(&layers[position].entry.id)) {
+                package.pak_files.extend(names.iter().cloned());
+            }
+        }
+    }
     let mut per_group: HashMap<_, _> = groups
         .into_iter()
-        .map(|(id, stats)| {
+        .zip(group_paks)
+        .map(|((id, stats), pak_files)| {
             let c = ModConflicts {
                 counts: stats.counts(),
+                pak_files,
                 overrides: named(&stats.overrides, &group_names),
                 overridden_by: named(&stats.overridden_by, &group_names),
                 fully_overridden: stats.files > 0 && stats.lost == stats.files,
@@ -361,6 +446,7 @@ pub fn compute(dirs: &GameDirs, list: &ModList) -> Conflicts {
                 id,
                 ModConflicts {
                     counts: ConflictCounts { mods_overridden, overriding_mods, layers_overridden, overriding_layers },
+                    pak_files: scan.conflicting.remove(&position).unwrap_or_default(),
                     overrides: layer_peers(stats.overrides),
                     overridden_by: layer_peers(stats.overridden_by),
                     fully_overridden: stats.files > 0 && stats.lost == stats.files,
@@ -370,8 +456,17 @@ pub fn compute(dirs: &GameDirs, list: &ModList) -> Conflicts {
             )
         })
         .collect();
+    let loader_warning = match (known, game_dir) {
+        (Some(game), Some(dir)) if list.active && needs_loader => loose::warning(game, dir, dirs, &layers),
+        _ => None,
+    };
     let mut files = Vec::new();
     let mut paths: Vec<_> = owners.into_values().filter(|file| file.written.is_some() || file.layers.len() > 1).collect();
+    paths.extend(scan.overlaps.into_iter().map(|(layers, names)| FileOwners {
+        path: names.into_iter().collect::<Vec<_>>().join(" ↔ "),
+        layers,
+        written: None,
+    }));
     paths.sort_by(|a, b| a.path.cmp(&b.path));
     for file in paths {
         let index = files.len();
@@ -408,7 +503,7 @@ pub fn compute(dirs: &GameDirs, list: &ModList) -> Conflicts {
             overwrite: file.written,
         });
     }
-    Conflicts { files, per_mod, per_group, per_package, per_layer }
+    Conflicts { files, per_mod, per_group, per_package, per_layer, loader_warning, compatibility_warnings: scan.warnings }
 }
 
 #[cfg(test)]

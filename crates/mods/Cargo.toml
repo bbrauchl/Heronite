@@ -15,6 +15,7 @@ heronite-installer = { path = "../installer" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
+memchr = { workspace = true }
 ureq = { workspace = true }
 sha2 = { workspace = true }
 roxmltree = { workspace = true }
@@ -30,6 +31,7 @@ libc = { workspace = true }
 manual-tests = []
 
 [dev-dependencies]
+heronite-ext-runtime = { path = "../ext-runtime" }
 heronite-testing = { path = "../testing" }
 tempfile = { workspace = true }
 

@@ -3961,12 +3961,14 @@ name = "heronite-mods"
 version = "2.6.0"
 dependencies = [
  "heronite-data",
+ "heronite-ext-runtime",
  "heronite-i18n",
  "heronite-installer",
  "heronite-testing",
  "image",
  "libc",
  "log",
+ "memchr",
  "roxmltree 0.21.1",
  "serde",
  "serde_json",

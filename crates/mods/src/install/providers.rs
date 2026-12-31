@@ -8,7 +8,11 @@ pub(crate) mod tests;
 mod zip;
 
 use super::{scan, InstallCtx, Staged};
-use crate::{CopyRule, Package};
+use crate::{
+    fluffy::{loose, paks},
+    games::Profile,
+    CopyRule, Package,
+};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
@@ -80,4 +84,27 @@ impl Plan {
             Self::Components(recipe) => Components.build(job, entry, recipe),
         }
     }
+}
+
+/// Run any game-specific layout adjustments after generic archive recognition.
+fn prepare_automatic(profile: &Profile, package: &Package, rules: &mut [CopyRule]) {
+    if profile.paks.is_none() || !paks::automatic(package) {
+        return;
+    }
+    for rule in rules {
+        let name = rule.source.rsplit('/').next().unwrap_or_default();
+        if !rule.is_folder && paks::is_pak(name) {
+            rule.destination = name.to_owned();
+        }
+    }
+}
+
+/// Fluffy also handles bare PAKs in otherwise generic game-relative layers.
+/// Both deployment and conflict reporting resolve from this exact order.
+pub(crate) fn planner<'a>(
+    known: Option<&crate::games::KnownGame>,
+    loose: loose::Layout,
+    enabled: &'a [crate::layers::Layer<'a>],
+) -> impl crate::deployment::Planner + 'a {
+    paks::Setup { loose, layout: known.and_then(|g| g.paks), enabled }
 }
