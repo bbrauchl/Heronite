@@ -1,5 +1,31 @@
 use super::*;
+use heronite_ext_runtime::{
+    proto::{GuestToHost, HostToGuest},
+    PersistentEngine,
+};
 use serde_json::json;
+
+/// Exercise the actual example in QuickJS, without a desktop or a child binary.
+pub(crate) fn fluffy(staged: &Staged, package: &Package) -> Result<Plan, String> {
+    let js = include_str!("../../../../../docs/extension/examples/fluffy/main.js");
+    let opaque = ["natives", "nativePC", "reframework", "pak_mods", "fomod"].map(String::from);
+    Ok(inspect(staged, package, "fluffy", &["modinfo.ini".into()], &opaque, |args| {
+        let (engine, ready) = PersistentEngine::start(HostToGuest::Activate {
+            files: [("main.js".to_owned(), js.to_owned())].into(),
+            entry: "main.js".into(),
+            memory_limit: 32 * 1024 * 1024,
+            granted_modules: vec![],
+            ops: vec![],
+        });
+        let mut engine = engine.unwrap_or_else(|| panic!("{ready:?}"));
+        let replies = engine.handle(HostToGuest::Invoke { req_id: 1, handler: "onModInstall".into(), args, turn_budget_ms: 500 });
+        match replies.into_iter().next().unwrap() {
+            GuestToHost::InvokeResult { result, .. } => result,
+            other => panic!("{other:?}"),
+        }
+    })?
+    .unwrap_or(Plan::Auto))
+}
 
 #[test]
 fn provider_can_only_map_known_entries_once_to_relative_destinations() {
@@ -61,4 +87,12 @@ fn a_provider_can_install_by_path_alone_or_request_specific_metadata() {
     assert!(inspect_pack(&[], json!({"files":files,"components":[]})).is_err());
     assert!(inspect_pack(&[], json!({"files":files,"layerPolicy":"grouped"})).is_err());
     assert!(inspect_pack(&[], json!({"files":[{"source":0,"into":"../outside"}]})).is_err());
+}
+
+#[test]
+fn invalid_fluffy_archive_does_not_fall_through_to_zip() {
+    let dir = tempfile::tempdir().unwrap();
+    let staged = Staged { root: dir.path().into(), owned: false, fomod: None };
+    std::fs::write(dir.path().join("ModInfo.INI"), "Name=Empty").unwrap();
+    assert!(fluffy(&staged, &Package::default()).err().unwrap().contains("no installable files"));
 }

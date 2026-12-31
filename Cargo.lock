@@ -3960,6 +3960,7 @@ name = "heronite-mods"
 version = "2.6.0"
 dependencies = [
  "heronite-data",
+ "heronite-ext-runtime",
  "heronite-i18n",
  "heronite-installer",
  "heronite-testing",
