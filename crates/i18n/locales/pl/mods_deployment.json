@@ -2,5 +2,11 @@
   "Combines mods and speeds up folder lookups by reporting one link per directory.": "Łączy mody i przyspiesza wyszukiwanie folderów, zgłaszając jedno dowiązanie na katalog.",
   "Combines enabled mods into one layer at launch for faster file lookups.": "Łączy włączone mody w jedną warstwę przy uruchamianiu gry, aby przyspieszyć wyszukiwanie plików.",
   "Deployment backend": "Metoda wdrażania",
-  "Mounts each layer separately. File lookups can be slower with many mods.": "Montuje każdą warstwę oddzielnie. Przy wielu modach wyszukiwanie plików może być wolniejsze."
+  "Mounts each layer separately. File lookups can be slower with many mods.": "Montuje każdą warstwę oddzielnie. Przy wielu modach wyszukiwanie plików może być wolniejsze.",
+  "Kernel OverlayFS is unavailable. Check user namespace and filesystem support or choose a FUSE backend in Mods → Game. {error}": "OverlayFS jądra jest niedostępny. Sprawdź obsługę przestrzeni nazw użytkownika i systemu plików lub wybierz FUSE w sekcji Mody → Gra. {error}",
+  "Kernel OverlayFS needs a Steam launch option. Open Mods and choose “Add to Steam launch options” before playing.": "OverlayFS jądra wymaga opcji uruchamiania Steam. Przed rozpoczęciem gry otwórz Mody i wybierz „Dodaj do opcji uruchamiania Steam”.",
+  "Mods are already in use for this game.": "Mody tej gry są już używane.",
+  "This store client cannot inherit a private kernel mount. Choose a FUSE backend in Mods → Game.": "Ten klient sklepu nie może odziedziczyć prywatnego montowania jądra. Wybierz FUSE w sekcji Mody → Gra.",
+  "Uses a private Linux mount for the game. Steam games need a Heronite launch option.": "Używa prywatnego montowania w Linuksie. Gry Steam wymagają opcji uruchamiania Heronite.",
+  "The enabled mods need {value} when Steam starts this game. Add it to the game's Steam launch options here.": "Włączone mody wymagają {value} podczas uruchamiania gry przez Steam. Dodaj tę wartość do opcji uruchamiania gry w Steam."
 }

@@ -2,5 +2,11 @@
   "Combines mods and speeds up folder lookups by reporting one link per directory.": "Modları birleştirir ve dizin başına bir bağlantı bildirerek klasör aramayı hızlandırır.",
   "Combines enabled mods into one layer at launch for faster file lookups.": "Dosyaların daha hızlı bulunması için oyun başlatılırken etkin modları tek katmanda birleştirir.",
   "Deployment backend": "Dağıtım yöntemi",
-  "Mounts each layer separately. File lookups can be slower with many mods.": "Her katmanı ayrı bağlar. Çok sayıda mod varsa dosyaları bulmak daha uzun sürebilir."
+  "Mounts each layer separately. File lookups can be slower with many mods.": "Her katmanı ayrı bağlar. Çok sayıda mod varsa dosyaları bulmak daha uzun sürebilir.",
+  "Kernel OverlayFS is unavailable. Check user namespace and filesystem support or choose a FUSE backend in Mods → Game. {error}": "Çekirdek OverlayFS kullanılamıyor. Kullanıcı ad alanı ve dosya sistemi desteğini kontrol edin veya Modlar → Oyun bölümünden FUSE seçin. {error}",
+  "Kernel OverlayFS needs a Steam launch option. Open Mods and choose “Add to Steam launch options” before playing.": "Çekirdek OverlayFS için bir Steam başlatma seçeneği gerekir. Oynamadan önce Modlar bölümünü açıp “Steam başlatma seçeneklerine ekle”yi seçin.",
+  "Mods are already in use for this game.": "Bu oyunun modları zaten kullanımda.",
+  "This store client cannot inherit a private kernel mount. Choose a FUSE backend in Mods → Game.": "Bu mağaza istemcisi özel çekirdek bağlamasını devralamıyor. Modlar → Oyun bölümünden FUSE seçin.",
+  "Uses a private Linux mount for the game. Steam games need a Heronite launch option.": "Oyun için özel bir Linux bağlama alanı kullanır. Steam oyunları için bir Heronite başlatma seçeneği gerekir.",
+  "The enabled mods need {value} when Steam starts this game. Add it to the game's Steam launch options here.": "Steam bu oyunu başlattığında etkin modlar için {value} gerekir. Bu değeri oyunun Steam başlatma seçeneklerine ekleyin."
 }

@@ -1,5 +1,4 @@
 {
-  "This game starts through Steam, so Heronite cannot set {value} itself. Add it to the game's launch options in Steam.": "此游戏通过 Steam 启动，因此 Heronite 无法自行设置 {value}。请将其添加到 Steam 中该游戏的启动选项。",
   "+{n} dependencies": "+{n} 个依赖",
   "+{n} dependency": "+{n} 个依赖",
   "A folder inside the game folder. Blank uses the default.": "游戏文件夹内的文件夹。留空则使用默认文件夹。",

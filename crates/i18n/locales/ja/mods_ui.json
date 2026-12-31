@@ -1,5 +1,4 @@
 {
-  "This game starts through Steam, so Heronite cannot set {value} itself. Add it to the game's launch options in Steam.": "このゲームは Steam 経由で起動するため、Heronite 自身で {value} を設定できません。Steam のこのゲームの起動オプションに追加してください。",
   "+{n} dependencies": "+{n} 個の依存関係",
   "+{n} dependency": "+{n} 個の依存関係",
   "A folder inside the game folder. Blank uses the default.": "ゲームフォルダー内のフォルダーです。空欄の場合は既定の場所が使われます。",
