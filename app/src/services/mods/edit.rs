@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use gpui_kit::*;
 use heronite_i18n::tr;
 use heronite_mods::games::Profile;
+use heronite_mods::order::{self, LayerId};
 use heronite_mods::{overwrite, store, GameDirs, GameLinks, ModEntry, ModList, ModsRoot};
 
 use super::{ModsEvent, ModsService};
@@ -173,32 +174,125 @@ impl ModsService {
         }
     }
 
-    pub(super) fn edit_enabled(&mut self, game_key: &str, mod_id: &str, on: bool, cx: &mut Context<Self>) {
+    pub(super) fn edit_enabled(&mut self, game_key: &str, mod_id: &str, collection: Option<&str>, on: bool, cx: &mut Context<Self>) {
         self.edit_list(
             game_key,
             true,
-            |l| match l.get_mut(mod_id) {
-                Some(m) if m.enabled != on => {
-                    m.enabled = on;
-                    true
+            |l| {
+                if collection.is_some_and(|id| l.paused_groups.contains(id)) {
+                    return false;
                 }
-                _ => false,
+                l.get_mut(mod_id).is_some_and(|entry| entry.set_enabled(on, collection.is_none()))
             },
             cx,
         );
     }
 
-    pub(super) fn edit_move(&mut self, game_key: &str, mod_id: &str, to_index: usize, cx: &mut Context<Self>) {
+    pub(crate) fn set_option(&mut self, game_key: &str, scope: &str, id: &str, part_key: &str, on: bool, cx: &mut Context<Self>) {
         self.edit_list(
             game_key,
             true,
-            |l| {
-                let before: Vec<String> = l.mods.iter().map(|m| m.id.clone()).collect();
-                store::move_mod(l, mod_id, to_index);
-                before.iter().ne(l.mods.iter().map(|m| &m.id))
+            |list| !list.paused_groups.contains(scope) && heronite_mods::options::select_part(list, id, part_key, on),
+            cx,
+        );
+    }
+
+    pub(crate) fn set_layer_policy(&mut self, key: &str, id: &str, policy: order::LayerPolicy, cx: &mut Context<Self>) {
+        self.edit_list(key, true, |list| order::set_layer_policy(list, id, policy), cx);
+    }
+
+    pub(crate) fn set_option_archive_visible(&mut self, game_key: &str, scope: &str, id: &str, visible: bool, cx: &mut Context<Self>) {
+        self.edit_list(
+            game_key,
+            false,
+            |list| {
+                if list.paused_groups.contains(scope) {
+                    false
+                } else if visible {
+                    list.hidden_option_archives.remove(id)
+                } else {
+                    list.get(id).is_some_and(|entry| entry.components.is_some()) && list.hidden_option_archives.insert(id.to_owned())
+                }
             },
             cx,
         );
+    }
+
+    pub(crate) fn set_group_paused(&mut self, game_key: &str, id: &str, paused: bool, cx: &mut Context<Self>) {
+        self.edit_list(
+            game_key,
+            true,
+            |list| if paused { list.paused_groups.insert(id.to_string()) } else { list.paused_groups.remove(id) },
+            cx,
+        );
+    }
+
+    pub(crate) fn save_loadout(&mut self, game_key: &str, name: String, cx: &mut Context<Self>) {
+        self.edit_list(
+            game_key,
+            false,
+            |list| {
+                let loadout = heronite_mods::loadout::Loadout::capture(name, list);
+                if let Some(old) = list.loadouts.iter_mut().find(|p| p.name.eq_ignore_ascii_case(&loadout.name)) {
+                    *old = loadout;
+                } else {
+                    list.loadouts.push(loadout);
+                }
+                true
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn apply_loadout(&mut self, game_key: &str, name: &str, cx: &mut Context<Self>) {
+        self.edit_list(
+            game_key,
+            true,
+            |list| {
+                let Some(loadout) = list.loadouts.iter().find(|p| p.name == name).cloned() else { return false };
+                loadout.apply(list);
+                true
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn remove_loadout(&mut self, game_key: &str, name: &str, cx: &mut Context<Self>) {
+        self.edit_list(
+            game_key,
+            false,
+            |list| {
+                let count = list.loadouts.len();
+                list.loadouts.retain(|p| p.name != name);
+                count != list.loadouts.len()
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn move_layers(
+        &mut self,
+        key: &str,
+        ids: &[LayerId],
+        target: &[LayerId],
+        after: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<(Vec<LayerId>, Vec<LayerId>)> {
+        let mut result = None;
+        self.edit_list(
+            key,
+            true,
+            |list| {
+                let previous = order::installed_ids(list);
+                if !order::move_layers(list, ids, target, after) {
+                    return false;
+                }
+                result = Some((previous, list.layer_order.clone()));
+                true
+            },
+            cx,
+        );
+        result
     }
 
     pub(super) fn edit_rename(&mut self, game_key: &str, mod_id: &str, name: String, cx: &mut Context<Self>) {

@@ -4,9 +4,9 @@ use gpui_kit::base::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use heronite_i18n::tr;
-use heronite_mods::{install::normalize_install_folder, providers::Overlay};
+use heronite_mods::{catalog::InstalledMod, install::normalize_install_folder, providers::Overlay};
 
-use super::{ModsPanel, Tab};
+use super::{ModsPanel, Tab, View};
 use crate::icons::Icon;
 use crate::services::mods::ModsEvent;
 use crate::theme;
@@ -144,6 +144,45 @@ impl ModsPanel {
             .child(input_box_with(&state.input, browse.into_any_element()))
             .children(error.map(|error| div().text_sm().text_color(theme::danger_text()).child(error)))
             .child(buttons)
+    }
+
+    pub(super) fn configured_folders(
+        &self,
+        group: &InstalledMod<'_>,
+        v: &View,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let members = group.members();
+        let mut packages = members.iter().map(|(_, m)| *m).filter(|m| Overlay::configurable(m)).peekable();
+        packages.peek()?;
+        let root = v.g.info.game_dir.as_deref();
+        let mut panel = fields::panel()
+            .gap(px(10.))
+            .child(crate::ui::controls::caption(tr!("Install folder")).m_0())
+            .child(div().text_sm().text_color(theme::text_muted()).child(tr!("Where should Heronite put this mod's files?")));
+        for entry in packages {
+            // One draft per installed package. Closing Configure or a successful
+            // reinstall discards the draft. A failed reinstall keeps it editable.
+            let key = format!("mods-zip-folder-{}-{:?}", entry.id, entry.install_folder);
+            let editor = window.use_keyed_state(key, cx, |window, cx| FolderEditor::new(entry.install_folder.as_deref(), window, cx));
+            let choice = editor.read(cx).choice(cx);
+            let changed = choice.as_ref().is_ok_and(|folder| *folder != entry.install_folder);
+            let id = entry.id.clone();
+            let action = button_sm_enabled(format!("mods-zip-reinstall-{id}"), ButtonKind::Primary, tr!("Reinstall"), changed).when(
+                changed,
+                |button| {
+                    button.on_click(cx.listener(move |this, _, _, cx| {
+                        if let Ok(folder) = &choice {
+                            this.service.update(cx, |service, cx| service.reinstall_in(&this.key, id.clone(), folder.clone(), cx));
+                        }
+                    }))
+                },
+            );
+            let controls = self.folder_controls(&editor, root, Some(action), cx);
+            panel = panel.child(if members.len() > 1 { labeled(entry.download_name().to_owned(), controls) } else { controls });
+        }
+        Some(panel)
     }
 
     fn commit_placement(&mut self, cx: &mut Context<Self>) {

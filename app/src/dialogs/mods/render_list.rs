@@ -1,52 +1,185 @@
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use heronite_i18n::{tr, trn};
+use heronite_mods::catalog::installed_mods;
+use heronite_mods::catalog::InstalledMod as InstalledGroup;
+use heronite_mods::order::LayerPolicy;
 
 use super::browse::Source;
+use super::render_row::ModRowKind;
 use super::{format, Confirm, ModsPanel, Tab, View};
 use crate::icons::Icon;
 use crate::theme;
-use crate::ui::controls::{button, button_sm, caption, card_box, ButtonKind};
-use crate::ui::fields;
+use crate::ui::controls::{button, button_sm, caption, card_box, icon_button_sm, ButtonKind};
+use crate::ui::dialog::{dialog_scrolled, DialogProps};
 use crate::ui::heading::empty_state;
 use crate::ui::icon;
+use crate::ui::{fields, scroll_of};
 
 impl ModsPanel {
-    pub(super) fn render_installed(&mut self, v: &View, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_installed(&mut self, v: &View, scroll: ScrollHandle, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let mut col = div().flex().flex_col().gap(px(12.));
         for n in self.notices(v, cx) {
             col = col.child(n);
         }
         col = col.children(self.jobs_card(v, cx));
         if v.g.list.mods.is_empty() {
-            return if v.jobs.is_empty() { col.child(self.empty_state(v, cx)) } else { col.child(self.overwrite_card(v, window, cx)) };
+            let col = if v.jobs.is_empty() { col.child(self.empty_state(v, cx)) } else { col.child(self.overwrite_card(v, window, cx)) };
+            return col.when(!v.g.list.loadouts.is_empty(), |col| col.child(self.saved_loadouts(v, cx)));
         }
-        let hint = tr!("A mod lower in the list wins a file when two have it");
-        col = col.child(
-            div()
-                .flex()
-                .items_baseline()
-                .justify_between()
-                .gap(px(12.))
-                .child(caption(tr!("Load order")).m_0().mt(px(4.)))
-                .child(div().min_w_0().truncate().text_size(px(12.)).text_color(theme::text_dim()).child(hint)),
-        );
-        col = col.child(self.mod_list(v, window, cx));
-        col.child(self.overwrite_card(v, window, cx))
+        let mut rows = installed_mods(&v.g.list);
+        let order = heronite_mods::order::installed_ids(&v.g.list);
+        rows.sort_by_cached_key(|group| {
+            let ids = group.layer_ids();
+            order.iter().position(|id| ids.contains(id)).unwrap_or(usize::MAX)
+        });
+        col.child(self.mod_list(v, rows, scroll, cx)).child(self.saved_loadouts(v, cx)).child(self.overwrite_card(v, window, cx))
     }
 
-    fn mod_list(&mut self, v: &View, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn saved_loadouts(&self, v: &View, cx: &mut Context<Self>) -> Div {
+        let input = self.loadout_name.clone();
+        let save =
+            button_sm("mods-save-loadout", ButtonKind::Primary, tr!("Save loadout")).on_click(cx.listener(move |this, _, window, cx| {
+                let name = input.read(cx).value().trim().to_string();
+                if !name.is_empty() {
+                    let key = this.key.clone();
+                    this.service.update(cx, |s, cx| s.save_loadout(&key, name, cx));
+                    input.update(cx, |input, cx| input.set_value("", window, cx));
+                }
+            }));
+        let mut card = card_box().px(px(14.)).py(px(12.)).gap(px(10.)).child(caption(tr!("Saved loadouts")));
+        for (index, loadout) in v.g.list.loadouts.iter().enumerate() {
+            let name = loadout.name.clone();
+            let remove_name = name.clone();
+            card = card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().flex_1().truncate().text_size(px(13.)).child(name.clone()))
+                    .child(button_sm(format!("mods-apply-loadout-{index}"), ButtonKind::Glass, tr!("Apply")).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            let key = this.key.clone();
+                            this.service.update(cx, |s, cx| s.apply_loadout(&key, &name, cx));
+                        },
+                    )))
+                    .child(icon_button_sm(
+                        format!("mods-remove-loadout-{index}"),
+                        ButtonKind::Ghost,
+                        Icon::DeleteOutline,
+                        tr!("Remove loadout"),
+                        true,
+                        cx.listener(move |this, _, _, cx| {
+                            let key = this.key.clone();
+                            this.service.update(cx, |s, cx| s.remove_loadout(&key, &remove_name, cx));
+                        }),
+                    )),
+            );
+        }
+        card.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex_1().min_w_0().child(fields::input_box(&self.loadout_name, false)))
+                .child(save),
+        )
+    }
+
+    fn mod_list(&mut self, v: &View, rows: Vec<InstalledGroup<'_>>, _scroll: ScrollHandle, cx: &mut Context<Self>) -> Div {
         let needed = super::render_row::needed_by(&v.g);
         let mut card = card_box().px(px(6.)).py(px(4.));
-        let n = v.g.list.mods.len();
-        for (i, m) in v.g.list.mods.iter().enumerate() {
-            if i > 0 {
-                card = card.child(div().h(px(1.)).mx(px(8.)).bg(theme::row_separator()));
+        let ids: Vec<_> = rows.iter().map(InstalledGroup::layer_ids).collect();
+        for (i, group) in rows.into_iter().enumerate() {
+            let item = match &group {
+                InstalledGroup::Downloads(files) if group.is_standalone(&v.g.list) => {
+                    let (_, m) = files[0];
+                    let by = needed.get(&m.id).map(Vec::as_slice).unwrap_or(&[]);
+                    self.mod_row(v, m, by, ModRowKind::Standalone, None, cx)
+                }
+                _ => self.group_row(v, group, false, &needed, cx).into_any_element(),
+            };
+            let mut row = div().flex().items_center().child(div().flex_1().child(item));
+            for (target, after, label) in [(i.wrapping_sub(1), false, "↑"), (i + 1, true, "↓")] {
+                if let Some(to) = ids.get(target) {
+                    let (moving, to) = (ids[i].clone(), to.clone());
+                    row = row.child(button_sm(format!("move-{i}-{target}"), ButtonKind::Glass, label).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.service.update(cx, |s, cx| s.move_layers(&this.key, &moving, &to, after, cx));
+                        },
+                    )));
+                }
             }
-            let by = needed.get(&m.id).map(Vec::as_slice).unwrap_or(&[]);
-            card = card.child(self.mod_row(v, i, n, m, by, window, cx));
+            card = card.child(row);
         }
         card
+    }
+
+    pub(super) fn configure_dialog(&mut self, v: &View, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let id = self.configuring.as_ref()?;
+        let group = installed_mods(&v.g.list).into_iter().find(|group| {
+            if group.is_standalone(&v.g.list) {
+                &group.members()[0].1.id == id
+            } else {
+                &group.id() == id
+            }
+        });
+        let Some(group) = group else {
+            self.configuring = None;
+            return None;
+        };
+        let scroll = scroll_of(format!("mods-config:{}:{id}", self.key), cx);
+        let needed = super::render_row::needed_by(&v.g);
+        let placement = self.configured_folders(&group, v, window, cx);
+        let policy = group.layer_policy(&v.g.list).map(|current| {
+            let mut row = div().flex().items_center().flex_wrap().gap(px(6.)).child(caption(tr!("Layer order")).m_0());
+            for (mode, label) in [(LayerPolicy::Grouped, tr!("Individual layers")), (LayerPolicy::Flattened, tr!("Flattened"))] {
+                let scope = group.id();
+                let kind = if current == mode { ButtonKind::Primary } else { ButtonKind::Glass };
+                row = row.child(button_sm(format!("mods-policy-{mode:?}"), kind, label).on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if current != mode {
+                        this.service.update(cx, |service, cx| service.set_layer_policy(&this.key, &scope, mode, cx));
+                    }
+                })));
+            }
+            card_box().px(px(12.)).py(px(8.)).gap(px(5.)).child(row).child(div().text_xs().text_color(theme::text_muted()).child(tr!(
+                "Individual layers can load before or after layers from other mods. Flattened combines them in provider order."
+            )))
+        });
+        let body = match &group {
+            InstalledGroup::Downloads(files) if group.is_standalone(&v.g.list) => {
+                let m = files[0].1;
+                let by = needed.get(&m.id).map(Vec::as_slice).unwrap_or(&[]);
+                self.mod_row(v, m, by, ModRowKind::Configure, None, cx)
+            }
+            _ => self.group_row(v, group, true, &needed, cx).into_any_element(),
+        };
+        let body = if policy.is_some() || placement.is_some() {
+            div().flex().flex_col().gap(px(12.)).children(policy).child(body).children(placement).into_any_element()
+        } else {
+            body
+        };
+        let entity = cx.entity().downgrade();
+        Some(dialog_scrolled(
+            DialogProps::new("mods-configure", Icon::Settings, tr!("Configure"), self.config_width)
+                .height(super::MOD_DIALOG_HEIGHT)
+                .priority(35),
+            &scroll,
+            body,
+            None,
+            move |_, cx| {
+                entity
+                    .update(cx, |this, cx| {
+                        this.configuring = None;
+                        this.menu = None;
+                        this.confirm = None;
+                        this.rename = None;
+                        cx.notify();
+                    })
+                    .ok();
+            },
+        ))
     }
 
     fn empty_state(&mut self, v: &View, cx: &mut Context<Self>) -> Div {
@@ -95,7 +228,6 @@ impl ModsPanel {
             tr!("The game wrote no files").to_string()
         };
         let removed = (deleted > 0).then(|| trn!(deleted, "{n} file deleted by the game", "{n} files deleted by the game"));
-        let key_dir = self.store_dir(cx).join("overwrite");
         let mut card = card_box().px(px(14.)).py(px(12.)).gap(px(10.));
         card = card.child(
             div()
@@ -168,9 +300,10 @@ impl ModsPanel {
                     .flex()
                     .flex_wrap()
                     .gap(px(8.))
-                    .child(button_sm("mods-ow-open", ButtonKind::Glass, tr!("Open")).on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_dir(key_dir.clone(), cx);
-                    })))
+                    .child(
+                        button_sm("mods-ow-open", ButtonKind::Glass, tr!("Open"))
+                            .on_click(cx.listener(|this, _, _, cx| this.open_overwrite(cx))),
+                    )
                     .children((files > 0).then(|| {
                         button_sm("mods-ow-mod", ButtonKind::Glass, tr!("Turn into a mod"))
                             .on_click(cx.listener(|this, _, window, cx| this.start_naming_overwrite(window, cx)))

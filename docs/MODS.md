@@ -1,5 +1,23 @@
 # Mods, packages and layers
 
+**Installed** shows logical mods alphabetically. A mod can combine a project's
+downloads or expose a Fluffy menu spanning several archives. Configure opens
+a centered dialog with that mod's options. You can open Load Order from
+Configure and close it to return to the same options.
+Changes to switches save immediately. Pausing the mod preserves its choices.
+A package switch affects every menu using that archive.
+Disabling a package locks its options in place and preserves their selections
+and Fluffy menu order. Hover over a locked option to see which package to enable.
+
+## Loadouts
+
+Saving a loadout captures package switches, option choices, paused mods and
+the complete layer order, including inactive slots. Applying it restores that
+order and recalculates Fluffy PAK numbers on the next launch. Removed layers
+are skipped. Layers installed later receive slots using the usual insertion
+rules and stay disabled until selected. Older loadouts without a saved order
+keep the current one. Save again under the same name to record the order.
+
 ## Overlay placement
 
 Heronite can install a directory or extract a ZIP, 7z, RAR, TAR or compressed
