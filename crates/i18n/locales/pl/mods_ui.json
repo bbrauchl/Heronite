@@ -1,5 +1,4 @@
 {
-  "This game starts through Steam, so Heronite cannot set {value} itself. Add it to the game's launch options in Steam.": "Grę uruchamia Steam, więc Heronite nie może sam ustawić {value}. Dodaj tę wartość do opcji uruchamiania gry w Steam.",
   "+{n} dependencies": "+{n} (zależności)",
   "+{n} dependency": "+{n} (zależności)",
   "A folder inside the game folder. Blank uses the default.": "Folder wewnątrz folderu gry. Pozostaw pole puste, aby użyć folderu domyślnego.",

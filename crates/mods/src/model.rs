@@ -16,6 +16,7 @@ pub enum DeploymentBackend {
     #[default]
     FuseOverlayfs,
     ConsolidatedFuseOverlayfs,
+    KernelOverlayfs,
     #[serde(other)]
     ConsolidatedStaticNlink,
 }
@@ -26,6 +27,7 @@ impl DeploymentBackend {
             Self::FuseOverlayfs => "fuse-overlayfs",
             Self::ConsolidatedFuseOverlayfs => "consolidated fuse-overlayfs",
             Self::ConsolidatedStaticNlink => "consolidated + static_nlink",
+            Self::KernelOverlayfs => "kernel OverlayFS",
         }
     }
 }

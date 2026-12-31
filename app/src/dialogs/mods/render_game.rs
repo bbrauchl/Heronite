@@ -78,8 +78,9 @@ impl ModsPanel {
 
         #[cfg(not(windows))]
         let place = {
-            use heronite_mods::DeploymentBackend::{ConsolidatedFuseOverlayfs, ConsolidatedStaticNlink, FuseOverlayfs};
-            let choices = [ConsolidatedStaticNlink, ConsolidatedFuseOverlayfs, FuseOverlayfs].map(|backend| (backend, backend.label()));
+            use heronite_mods::DeploymentBackend::{ConsolidatedFuseOverlayfs, ConsolidatedStaticNlink, FuseOverlayfs, KernelOverlayfs};
+            let choices = [KernelOverlayfs, ConsolidatedStaticNlink, ConsolidatedFuseOverlayfs, FuseOverlayfs]
+                .map(|backend| (backend, backend.label()));
             let current = v.g.list.deployment_backend;
             let service = self.service.clone();
             let key = self.key.clone();
@@ -87,6 +88,7 @@ impl ModsPanel {
                 service.update(cx, |s, cx| s.set_deployment_backend(&key, backend, cx));
             });
             let description = match current {
+                KernelOverlayfs => tr!("Uses a private Linux mount for the game. Steam games need a Heronite launch option."),
                 ConsolidatedStaticNlink => tr!("Combines mods and speeds up folder lookups by reporting one link per directory."),
                 ConsolidatedFuseOverlayfs => tr!("Combines enabled mods into one layer at launch for faster file lookups."),
                 FuseOverlayfs => tr!("Mounts each layer separately. File lookups can be slower with many mods."),

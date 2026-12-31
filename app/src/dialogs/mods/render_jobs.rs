@@ -89,24 +89,26 @@ impl ModsPanel {
         }
         out.extend(self.limit_notices(v));
         out.extend(self.loader_notices(v, cx));
-        if let Some(value) = g.steam_overrides_missing.clone().filter(|_| !g.info.native) {
+        if let Some(value) = g
+            .steam_overrides_missing
+            .clone()
+            .filter(|_| !g.info.native || g.list.deployment_backend == heronite_mods::DeploymentBackend::KernelOverlayfs)
+        {
             out.push(
                 tinted(Tone::Warn, Icon::Build)
                     .child(words(
                         Some(tr!("One setting for Steam")),
                         tr!(
-                            "This game starts through Steam, so Heronite cannot set {value} itself. Add it to the game's launch options in Steam.",
+                            "The enabled mods need {value} when Steam starts this game. Add it to the game's Steam launch options here.",
                             value
                         ),
                     ))
-                    .child(
-                        button_sm("mods-steam-overrides", ButtonKind::Glass, tr!("Add to Steam launch options")).self_center().on_click(
-                            cx.listener(|this, _, _, cx| {
-                                let key = this.key.clone();
-                                this.service.update(cx, |s, cx| s.add_steam_overrides(&key, cx));
-                            }),
-                        ),
-                    )
+                    .child(button_sm("mods-steam-overrides", ButtonKind::Glass, tr!("Add to Steam launch options")).self_center().on_click(
+                        cx.listener(|this, _, _, cx| {
+                            let key = this.key.clone();
+                            this.service.update(cx, |s, cx| s.add_steam_overrides(&key, cx));
+                        }),
+                    ))
                     .into_any_element(),
             );
         }
