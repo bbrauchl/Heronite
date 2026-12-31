@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use heronite_data::DataPaths;
 
+use crate::model::{ModEntry, ModList};
+
 /// The mods root: `<data>/mods` unless the user picked another folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModsRoot(PathBuf);
@@ -53,6 +55,12 @@ impl GameDirs {
     }
     pub fn mod_dir(&self, id: &str) -> PathBuf {
         self.mods_dir().join(safe_name(id))
+    }
+    /// One game-relative file tree per enabled mod, lowest priority first.
+    /// Keep missing roots visible so launch can report them. The game-wide
+    /// switch gates launch, while the editor can always preview this order.
+    pub fn enabled_layers<'a>(&'a self, list: &'a ModList) -> impl Iterator<Item = (&'a ModEntry, PathBuf)> + 'a {
+        list.enabled().map(move |entry| (entry, self.mod_dir(&entry.id)))
     }
     pub fn downloads(&self) -> PathBuf {
         self.0.join("downloads")

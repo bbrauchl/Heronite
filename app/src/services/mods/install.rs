@@ -62,7 +62,8 @@ fn install_archive(env: &JobEnv, path: &Path, build: Build) -> Result<Built, Str
 
     let plan = match staged.fomod.as_deref() {
         Some(root) => {
-            let mod_dirs = list.enabled().filter(|m| replace.as_deref() != Some(m.id.as_str())).map(|m| dirs.mod_dir(&m.id)).collect();
+            let mod_dirs =
+                dirs.enabled_layers(&list).filter(|(m, _)| replace.as_deref() != Some(m.id.as_str())).map(|(_, root)| root).collect();
             let state = file_state(found.dir.clone(), profile.mod_root.clone(), mod_dirs);
             ask_installer(env, root, &mut entry, state, previous.as_ref())?
         }

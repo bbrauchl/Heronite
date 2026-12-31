@@ -25,18 +25,21 @@ pub struct Conflicts {
 /// Compares the files of the enabled mods (paths compared ignoring case, as
 /// the game would see them).
 pub fn compute(dirs: &GameDirs, list: &ModList) -> Conflicts {
-    let mods: Vec<&str> = list.enabled().map(|m| m.id.as_str()).collect();
+    let mut mods = Vec::new();
     // Lower-cased path to the mods that have it, in load order.
     let mut owners: HashMap<String, Vec<u32>> = HashMap::new();
-    let mut counts = vec![0usize; mods.len()];
-    for (i, id) in mods.iter().enumerate() {
-        walk_files(&dirs.mod_dir(id), &mut |rel, _| {
-            counts[i] += 1;
+    let mut counts = Vec::new();
+    for (i, (entry, root)) in dirs.enabled_layers(list).enumerate() {
+        mods.push(entry.id.as_str());
+        let mut count = 0usize;
+        walk_files(&root, &mut |rel, _| {
+            count += 1;
             let list = owners.entry(rel.to_lowercase()).or_default();
             if list.last() != Some(&(i as u32)) {
                 list.push(i as u32);
             }
         });
+        counts.push(count);
     }
 
     let mut over: Vec<HashMap<u32, usize>> = vec![HashMap::new(); mods.len()];
@@ -116,6 +119,33 @@ mod tests {
         let c_ = &c.per_mod["c"];
         assert_eq!(c_.overrides, [("a".to_string(), 1), ("b".to_string(), 1)]);
         assert!(c_.overridden_by.is_empty() && !c_.fully_overridden);
+    }
+
+    #[test]
+    fn moving_a_mod_changes_the_same_winner_in_preview_and_on_disk() {
+        use crate::{journal_deploy, store, ModSource};
+
+        let (_t, dirs, mut list) = setup(&[("file", true, &["a", "b"]), ("off", false, &["a"]), ("download", true, &["a", "b"])]);
+        list.mods[2].source = ModSource::Nexus { domain: "game".into(), mod_id: 1, file_id: 2 };
+        let game = tempfile::tempdir().unwrap();
+        let check = |list: &ModList, first: &str, last: &str| {
+            let roots: Vec<_> = dirs.enabled_layers(list).map(|(_, root)| root).collect();
+            assert_eq!(roots, [dirs.mod_dir(first), dirs.mod_dir(last)]);
+            let preview = compute(&dirs, list);
+            assert_eq!(preview.per_mod[last].overrides, [(first.to_string(), 2)]);
+            let deployed = journal_deploy::deploy(&dirs, game.path(), &roots).unwrap();
+            for file in ["a", "b"] {
+                assert_eq!(fs::read_to_string(game.path().join(file)).unwrap(), last);
+            }
+            deployed.restore().unwrap();
+        };
+        check(&list, "file", "download");
+        store::move_mod(&mut list, "download", 0);
+        list.active = false;
+        assert!(!list.applies());
+        assert!(compute(&dirs, &list).per_mod["download"].fully_overridden);
+        list.active = true;
+        check(&list, "download", "file");
     }
 
     #[test]

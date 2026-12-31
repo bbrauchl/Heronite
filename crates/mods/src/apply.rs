@@ -79,12 +79,12 @@ pub fn apply(req: &ApplyRequest, progress: &mut dyn FnMut(Progress), cancel: &At
     }
     let failed = |e: String| tr!("Mods could not be applied: {error}", error = e);
 
-    let enabled: Vec<_> = list.enabled().collect();
+    let mut dlls = Vec::new();
     let mut layers: Vec<PathBuf> = Vec::new();
     let mut missing: Vec<&str> = Vec::new();
-    for m in &enabled {
-        let dir = dirs.mod_dir(&m.id);
+    for (m, dir) in dirs.enabled_layers(&list) {
         if dir.is_dir() {
+            dlls.extend(m.dll_overrides.iter().map(|d| d.to_lowercase()));
             layers.push(dir);
         } else {
             log::warn!("mods: the folder of {} is missing ({})", m.id, dir.display());
@@ -162,7 +162,6 @@ pub fn apply(req: &ApplyRequest, progress: &mut dyn FnMut(Progress), cancel: &At
 
     // Looked at again now, not only at install: mods installed before a DLL
     // was known as a proxy get their override too.
-    let mut dlls: Vec<String> = enabled.iter().flat_map(|m| m.dll_overrides.iter().map(|d| d.to_lowercase())).collect();
     dlls.extend(layers.iter().flat_map(|l| crate::install::proxy_dlls(l, &exe_dirs)));
     dlls.sort();
     dlls.dedup();

@@ -47,8 +47,7 @@ pub fn find(dirs: &GameDirs, list: &ModList, game_dir: &Path) -> Vec<Found> {
     let mut places = vec![String::new()];
     places.extend(exe_dirs(game_dir).into_iter().filter(|d| !d.is_empty()));
     let mut out: Vec<Found> = Vec::new();
-    for m in list.enabled() {
-        let base = dirs.mod_dir(&m.id);
+    for (m, base) in dirs.enabled_layers(list) {
         for loader in LOADERS {
             for place in &places {
                 let rel = if place.is_empty() { loader.file.to_string() } else { format!("{place}/{}", loader.file) };
