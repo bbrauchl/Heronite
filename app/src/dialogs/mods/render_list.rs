@@ -3,7 +3,7 @@ use gpui_kit::*;
 use heronite_i18n::{tr, trn};
 
 use super::browse::Source;
-use super::{format, Confirm, ModsDialog, Tab, View};
+use super::{format, Confirm, ModsPanel, Tab, View};
 use crate::icons::Icon;
 use crate::theme;
 use crate::ui::controls::{button, button_sm, caption, card_box, ButtonKind};
@@ -11,7 +11,7 @@ use crate::ui::fields;
 use crate::ui::heading::empty_state;
 use crate::ui::icon;
 
-impl ModsDialog {
+impl ModsPanel {
     pub(super) fn render_installed(&mut self, v: &View, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let mut col = div().flex().flex_col().gap(px(12.));
         for n in self.notices(v, cx) {
