@@ -2,7 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use heronite_i18n::tr;
 
-use super::{Confirm, ModsDialog, View};
+use super::{Confirm, ModsPanel, View};
 use crate::icons::Icon;
 use crate::theme;
 use crate::ui::dropdown::{menu_item, menu_panel, menu_separator};
@@ -10,7 +10,7 @@ use crate::ui::icon;
 
 const MENU_W: f32 = 210.;
 
-impl ModsDialog {
+impl ModsPanel {
     pub(super) fn render_row_menu(&mut self, v: &View, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
         let (index, m) = v.g.list.mods.iter().enumerate().find(|(_, m)| m.id == menu.id)?;
