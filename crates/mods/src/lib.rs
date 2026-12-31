@@ -23,6 +23,7 @@ pub mod links;
 pub mod loaders;
 pub mod loadout;
 pub mod model;
+pub mod modpack;
 pub mod nexus;
 pub mod options;
 pub mod order;
