@@ -6,6 +6,9 @@ applicable, choices the player can change. Heronite validates the plan,
 installs files and remembers the player's selections. Players reorder whole
 mods. The provider determines the order of files within a mod.
 
+Try the [palette pack example](examples/palette/README.md) to see both
+plan types and run the host integration test without a game installation.
+
 ## Start with file placement
 
 Suppose a loader expects a folder named `Plugins` under `Data`. A provider

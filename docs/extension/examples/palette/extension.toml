@@ -1,0 +1,13 @@
+api = 1
+id = "palette-packs"
+name = "Palette packs"
+version = "1.0.0"
+author = "Heronite contributors"
+license = "GPL-3.0-only"
+description = "Example mod provider for selectable colour palettes in two fictional games."
+main = "main.js"
+
+[permissions.mod_provider]
+api = 1
+metadata = "palette-pack.json"
+titles = ["Canvas Demo", "Canvas Demo 2"]
