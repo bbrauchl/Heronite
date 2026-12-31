@@ -1,5 +1,16 @@
 # Mods, packages and layers
 
+**Installed** lists mods in load order. Use the arrows to move a whole
+mod up or down. Later mods take priority when files overlap. The provider
+sets the internal file order. Choose **Configure** to change options.
+Pausing a mod preserves its choices. Disabling a package preserves its
+selections across every menu that uses it.
+
+## Loadouts
+
+A loadout saves the mod order, paused mods, package switches and component
+choices. Restoring it skips removed files and leaves new options disabled.
+
 ## Overlay placement
 
 Heronite can install a directory or extract a ZIP, 7z, RAR, TAR or compressed

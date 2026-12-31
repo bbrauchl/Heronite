@@ -6,11 +6,13 @@ mod format;
 mod game_tab;
 mod placement;
 mod render_browse;
+mod render_conflicts;
 mod render_game;
 mod render_jobs;
 mod render_list;
 mod render_menu;
 mod render_notes;
+mod render_options;
 mod render_plugins;
 mod render_row;
 mod render_support;
@@ -34,6 +36,10 @@ use crate::services::mods::{self, GameMods, HandlerState, Job, ModsService};
 use crate::theme;
 use crate::ui::controls::{icon_tabs, toggle};
 use crate::ui::dialog::drawer_bar;
+
+// The dialog caps its height at 95% of the window. Keep the body steady
+// while option lists, groups and conflict details expand inside the scrollbar.
+const MOD_DIALOG_HEIGHT: f32 = 620.;
 
 pub fn supported_for(game: &CollectionGame) -> bool {
     mods::available() && game.launch_kind.as_deref() != Some("emulator") && !crate::console::active()
@@ -110,6 +116,7 @@ impl View {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Confirm {
     Remove(String),
+    RemoveGroup(String),
     ClearOverwrite,
     ForgetGame,
 }
@@ -132,16 +139,21 @@ pub struct ModsPanel {
     images: Entity<DialogImages>,
     tab: Tab,
     running: bool,
-    placement: Option<placement::Placement>,
     menu: Option<RowMenu>,
     rename: Option<Rename>,
     confirm: Option<Confirm>,
-    expanded: HashSet<String>,
+    configuring: Option<String>,
+    option_submenus: HashSet<(String, usize)>,
+    option_focus: Option<(String, String)>,
+    option_screenshot: Option<render_options::Screenshot>,
+    config_width: f32,
     checking: HashSet<String>,
     debug_tip: Option<render_support::Tip>,
     naming_overwrite: Option<Entity<InputState>>,
+    loadout_name: Entity<InputState>,
     browse: browse::Browse,
     links: game_tab::LinksForm,
+    placement: Option<placement::Placement>,
     fixture: Option<fixture::Fixture>,
 }
 
@@ -176,6 +188,7 @@ impl ModsPanel {
         }
         let browse = browse::Browse::new(window, cx);
         let links = game_tab::LinksForm::new(window, cx);
+        let loadout_name = crate::ui::fields::new_input(window, cx, "", tr!("Loadout name"));
         let mut this = Self {
             key: game.key.clone(),
             game,
@@ -183,16 +196,21 @@ impl ModsPanel {
             images,
             tab,
             running,
-            placement: None,
             menu: None,
             rename: None,
             confirm: None,
-            expanded: HashSet::new(),
+            configuring: None,
+            option_submenus: HashSet::new(),
+            option_focus: None,
+            option_screenshot: None,
+            config_width: 0.,
             checking: HashSet::new(),
             debug_tip: None,
             naming_overwrite: None,
+            loadout_name,
             browse,
             links,
+            placement: None,
             fixture,
         };
         this.sync_links_form(window, cx);
@@ -212,11 +230,14 @@ impl ModsPanel {
 
     /// Esc closes what is open inside the drawer first. True when it did.
     pub fn on_escape(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let used = self.placement.take().is_some()
-            || self.menu.take().is_some()
-            || self.rename.take().is_some()
-            || self.confirm.take().is_some()
-            || self.naming_overwrite.take().is_some();
+        let used = if self.placement.take().is_some() || self.option_screenshot.take().is_some() || self.menu.take().is_some() {
+            true
+        } else {
+            self.rename.take().is_some()
+                || self.confirm.take().is_some()
+                || self.naming_overwrite.take().is_some()
+                || self.configuring.take().is_some()
+        };
         if used {
             cx.notify();
         }
@@ -257,9 +278,12 @@ impl ModsPanel {
     }
 
     pub(in crate::dialogs) fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.configuring = None;
         self.tab = tab;
         self.menu = None;
         self.confirm = None;
+        self.placement = None;
+        self.option_screenshot = None;
         if tab == Tab::Browse {
             self.browse_shown(cx);
         }
@@ -300,7 +324,8 @@ impl ModsPanel {
             .child(switch)
     }
 
-    pub(in crate::dialogs) fn render_parts(&mut self, _drawer_scroll: ScrollHandle, window: &mut Window, cx: &mut Context<Self>) -> Parts {
+    pub(in crate::dialogs) fn render_parts(&mut self, drawer_scroll: ScrollHandle, window: &mut Window, cx: &mut Context<Self>) -> Parts {
+        self.config_width = (f32::from(crate::ui::content_size(window).width) * 0.96).min(920.);
         self.images.update(cx, |im, _| im.frame(window));
         let view = self.snapshot(cx);
         let tab_items: Vec<(Tab, &'static str, Icon)> =
@@ -318,7 +343,7 @@ impl ModsPanel {
         let body = match (&view, self.tab) {
             (_, Tab::Browse) => self.render_browse(view.as_ref(), window, cx),
             (None, _) => self.render_loading(),
-            (Some(v), Tab::Installed) => self.render_installed(v, window, cx),
+            (Some(v), Tab::Installed) => self.render_installed(v, drawer_scroll, window, cx),
             (Some(v), Tab::Game) => self.render_game(v, window, cx),
             (Some(v), Tab::Plugins) => self.render_plugins(v, cx),
         };
@@ -347,16 +372,20 @@ impl ModsPanel {
             let header = div().flex().flex_col().child(div().px(px(20.)).pt(px(10.)).child(status)).child(drawer_bar(tab_bar));
             (Some(header.into_any_element()), body.into_any_element(), footer)
         };
-        let overlay = self.placement_dialog(window, cx).or_else(|| view.as_ref().and_then(|v| self.render_row_menu(v, cx)));
+        // Keep parent dialogs mounted so their scrollers and open rows survive
+        // a child dialog. Each deferred backdrop intercepts input at its priority.
+        let mut stack = Vec::new();
+        if let Some(v) = &view {
+            stack.extend(self.configure_dialog(v, window, cx));
+            stack.extend(self.render_row_menu(v, cx));
+        }
+        stack.extend(self.placement_dialog(window, cx));
+        stack.extend(self.option_screenshot_dialog(window, cx));
+        let overlay = (!stack.is_empty()).then(|| div().absolute().inset_0().children(stack).into_any_element());
         Parts { header, body, footer, overlay }
     }
 
     fn render_loading(&self) -> Div {
         div().py(px(40.)).flex().justify_center().text_size(px(14.)).text_color(theme::text_dim()).child(tr!("Loading…"))
     }
-}
-
-/// "Needed by" and the other lines name mods by id: this finds the name.
-pub(super) fn name_of<'a>(g: &'a GameMods, id: &'a str) -> &'a str {
-    g.list.get(id).map_or(id, |m| m.name.as_str())
 }

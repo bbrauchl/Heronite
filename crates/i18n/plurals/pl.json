@@ -423,12 +423,20 @@
       "Połączono jako {n} kopii tej samej gry"
     ]
   },
-  "Loses files to {n} mod": {
-    "Loses files to {n} mods": [
-      "Konflikty plików: pierwszeństwo ma {n} inny mod",
-      "Konflikty plików: pierwszeństwo mają {n} inne mody",
-      "Konflikty plików: pierwszeństwo ma {n} innych modów",
-      "Konflikty plików: pierwszeństwo innych modów (liczba: {n})"
+  "Overridden by {n} layer": {
+    "Overridden by {n} layers": [
+      "Nadpisane przez {n} warstwę",
+      "Nadpisane przez {n} warstwy",
+      "Nadpisane przez {n} warstw",
+      "Nadpisane przez {n} warstwy"
+    ]
+  },
+  "Overridden by {n} mod": {
+    "Overridden by {n} mods": [
+      "Nadpisane przez {n} mod",
+      "Nadpisane przez {n} mody",
+      "Nadpisane przez {n} modów",
+      "Nadpisane przez {n} modu"
     ]
   },
   "Group versions for {n} game": {
@@ -485,6 +493,14 @@
       "Usunąć kategorię „{name}”? W Twojej bibliotece pozostaną {n} gry z tej kategorii.",
       "Usunąć kategorię „{name}”? W Twojej bibliotece pozostanie {n} gier z tej kategorii.",
       "Usunąć kategorię „{name}”? Gry z tej kategorii pozostaną w Twojej bibliotece (liczba: {n})."
+    ]
+  },
+  "Remove {name} and its {n} download?": {
+    "Remove {name} and its {n} downloads?": [
+      "Usunąć {name} i {n} powiązany plik?",
+      "Usunąć {name} i {n} powiązane pliki?",
+      "Usunąć {name} i {n} powiązanych plików?",
+      "Usunąć {name} i {n} powiązanego pliku?"
     ]
   },
   "Remove {n} Steam game from the Collection?": {
@@ -727,12 +743,20 @@
       "Działanie skryptu ({n} kroku)"
     ]
   },
-  "Wins files from {n} mod": {
-    "Wins files from {n} mods": [
-      "Konflikty plików: ten mod ma pierwszeństwo przed {n} innym modem",
-      "Konflikty plików: ten mod ma pierwszeństwo przed {n} innymi modami",
-      "Konflikty plików: ten mod ma pierwszeństwo przed {n} innymi modami",
-      "Konflikty plików: ten mod ma pierwszeństwo (liczba innych modów: {n})"
+  "Overrides {n} layer": {
+    "Overrides {n} layers": [
+      "Nadpisuje {n} warstwę",
+      "Nadpisuje {n} warstwy",
+      "Nadpisuje {n} warstw",
+      "Nadpisuje {n} warstwy"
+    ]
+  },
+  "Overrides {n} mod": {
+    "Overrides {n} mods": [
+      "Nadpisuje {n} mod",
+      "Nadpisuje {n} mody",
+      "Nadpisuje {n} modów",
+      "Nadpisuje {n} modu"
     ]
   },
   "and {n} more folder": {
@@ -1045,6 +1069,14 @@
       "Ukończono: {n}",
       "Ukończono: {n}",
       "Ukończono: {n}"
+    ]
+  },
+  "{n} download": {
+    "{n} downloads": [
+      "{n} pobranie",
+      "{n} pobrania",
+      "{n} pobrań",
+      "{n} pobrania"
     ]
   },
   "{n} effect": {
