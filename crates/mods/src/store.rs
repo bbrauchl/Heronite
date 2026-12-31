@@ -99,10 +99,20 @@ pub fn unique_id(list: &ModList, base: &str) -> String {
 /// Puts the mod at `to_index` of the load order (clamped to the end).
 pub fn move_mod(list: &mut ModList, id: &str, to_index: usize) {
     let Some(from) = list.mods.iter().position(|m| m.id == id) else { return };
+    let to = to_index.min(list.mods.len() - 1);
+    if from == to {
+        return;
+    }
+
+    // Anchor the move to the destination package. Sorting every layer by
+    // package index would also regroup unrelated patches and disabled slots.
+    let slots = |index: usize| crate::layers::layers(&list.mods[index]).map(|layer| layer.id()).collect::<Vec<_>>();
+    let (moving, target) = (slots(from), slots(to));
+    if !moving.is_empty() && !target.is_empty() && !crate::order::move_layers(list, &moving, &target, from < to) {
+        return;
+    }
     let entry = list.mods.remove(from);
-    list.mods.insert(to_index.min(list.mods.len()), entry);
-    let positions: std::collections::HashMap<_, _> = list.mods.iter().enumerate().map(|(i, m)| (&m.id, i)).collect();
-    list.layer_order.sort_by_key(|layer| positions.get(&layer.mod_id));
+    list.mods.insert(to, entry);
 }
 
 pub fn rename_mod(list: &mut ModList, id: &str, name: &str) {
@@ -236,6 +246,32 @@ mod tests {
         let kept: Vec<_> =
             fs::read_dir(dirs.root()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains("corrupt-")).collect();
         assert_eq!(kept.len(), 1);
+    }
+
+    #[test]
+    fn moving_one_package_preserves_unrelated_split_layers() {
+        let t = tempfile::tempdir().unwrap();
+        let dirs = ModsRoot::at(t.path()).game("g");
+        let mut list = ModList::new("g", "G");
+        let mut pack = entry("pack");
+        let part = |key: &str, enabled| crate::layers::Component { key: key.into(), name: key.into(), enabled, ..Default::default() };
+        pack.components = Some(vec![part("base", true), part("optional", false), part("fix", true)]);
+        list.mods = vec![pack, entry("patch"), entry("a"), entry("b")];
+        list.layer_order = crate::order::installed_ids(&list);
+        list.layer_order.swap(2, 3);
+        let original = list.layer_order.clone();
+        move_mod(&mut list, "a", 99);
+        let mut expected = original.clone();
+        expected.swap(4, 5);
+        assert_eq!(list.layer_order, expected);
+        save(&dirs, &list).unwrap();
+        let mut list = load(&dirs);
+        let active: Vec<_> = crate::layers::enabled_layers(&list).into_iter().map(|layer| layer.name().to_owned()).collect();
+        assert_eq!(active, ["base", "patch", "fix", "b", "a"]);
+        move_mod(&mut list, "a", 2);
+        assert_eq!(list.layer_order, original);
+        move_mod(&mut list, "pack", 0);
+        assert_eq!(list.layer_order, original);
     }
 
     #[test]
