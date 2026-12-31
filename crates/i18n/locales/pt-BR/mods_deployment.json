@@ -1,0 +1,6 @@
+{
+  "Combines mods and speeds up folder lookups by reporting one link per directory.": "Combina os mods e agiliza a busca de pastas informando um link por diretório.",
+  "Combines enabled mods into one layer at launch for faster file lookups.": "Combina os mods ativos em uma única camada ao iniciar o jogo para agilizar a busca de arquivos.",
+  "Deployment backend": "Método de implantação",
+  "Mounts each layer separately. File lookups can be slower with many mods.": "Monta cada camada separadamente. Com muitos mods, a busca de arquivos pode ficar mais lenta."
+}
