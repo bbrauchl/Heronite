@@ -90,15 +90,8 @@ impl GameShared {
 }
 
 /// A mod built by a job goes where the one it replaces was (and keeps its switch); a new one goes last.
-pub(super) fn merge_installed(list: &mut ModList, mut entry: ModEntry, replace: Option<&str>) {
-    let at = replace.and_then(|r| list.mods.iter().position(|m| m.id == r)).or_else(|| list.mods.iter().position(|m| m.id == entry.id));
-    match at {
-        Some(pos) => {
-            entry.enabled = list.mods[pos].enabled;
-            list.mods[pos] = entry;
-        }
-        None => list.mods.push(entry),
-    }
+pub(super) fn merge_installed(list: &mut ModList, entry: ModEntry, replace: Option<&str>) {
+    list.put_installed(entry, replace);
 }
 
 impl ModsService {
@@ -415,7 +408,7 @@ impl ModsService {
 
 fn remove_entry(list: &mut ModList, id: &str) -> bool {
     let before = list.mods.len();
-    list.mods.retain(|m| m.id != id);
+    list.remove_entries(&[id.to_owned()]);
     list.mods.len() != before
 }
 
