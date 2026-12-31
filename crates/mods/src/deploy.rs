@@ -485,6 +485,112 @@ garbage";
     }
 
     #[test]
+    fn flattened_outputs_resolve_game_names_before_merging_and_keep_options_editable() {
+        use crate::{
+            layers::enabled_layers,
+            options::Part,
+            order::{self, LayerPolicy},
+        };
+        let t = tempfile::tempdir().unwrap();
+        let dirs = ModsRoot::at(t.path().join("mods")).game("g");
+        let game = t.path().join("game");
+        put(game.join("dinput8.dll"), crate::fluffy::paks::DIRECTORY_LOADER);
+        put(game.join("re2_fw_config.txt"), "IntegrityCheckBypass_LoadPakDirectory=true");
+        let mut list = crate::ModList::new("g", "Monster Hunter Wilds");
+        let parts = ["Base", "Patch"].map(|key| Part { key: key.into(), name: key.into(), enabled: true, ..Default::default() });
+        list.put_installed(
+            crate::Package {
+                id: "armor".into(),
+                enabled: true,
+                components: Some(parts.into()),
+                layer_policy: Some(LayerPolicy::Flattened),
+                ..Default::default()
+            },
+            None,
+        );
+        for layer in enabled_layers(&list) {
+            put(layer.path(&dirs).join("Armor.pak"), layer.name());
+            put(layer.path(&dirs).join("common.bin"), layer.name());
+        }
+        let project = |list: &crate::ModList| {
+            let enabled = enabled_layers(list);
+            let roots: Vec<_> = enabled.iter().map(|l| l.path(&dirs)).collect();
+            let planner = crate::providers::planner(crate::games::find(Some("2246340"), ""), Default::default(), &enabled);
+            prepare_layers(&dirs, &game, &roots, &planner, &order::output_indices(list, &enabled), DeploymentBackend::FuseOverlayfs)
+                .unwrap()
+        };
+        let (tree, count) = project(&list);
+        assert_eq!(count, 1);
+        assert_eq!(fs::read_to_string(tree.join("000/common.bin")).unwrap(), "Patch");
+        let mut paks = fs::read_dir(tree.join("000/pak_mods")).unwrap().map(|entry| entry.unwrap().path()).collect::<Vec<_>>();
+        paks.sort();
+        assert_eq!(paks.len(), 2);
+        assert_eq!(fs::read_to_string(&paks[0]).unwrap(), "Base");
+        assert_eq!(fs::read_to_string(&paks[1]).unwrap(), "Patch");
+        let writers =
+            |list: &crate::ModList| crate::conflicts::compute(&dirs, list).files.into_iter().find(|file| file.path == "common.bin");
+        assert!(writers(&list).is_none());
+        assert!(crate::options::select_part(&mut list, "armor", "Patch", false));
+        let (tree, count) = project(&list);
+        assert_eq!(count, 1);
+        assert_eq!(fs::read_to_string(tree.join("000/common.bin")).unwrap(), "Base");
+        assert!(crate::options::select_part(&mut list, "armor", "Patch", true));
+        assert!(order::set_layer_policy(&mut list, "download-armor", LayerPolicy::Grouped));
+        assert_eq!(project(&list).1, 2);
+        assert_eq!(writers(&list).unwrap().layers.len(), 2);
+    }
+
+    #[test]
+    fn projected_lowerdirs_follow_active_order_without_rewriting_packages() {
+        let t = tempfile::tempdir().unwrap();
+        let dirs = ModsRoot::at(t.path().join("mods")).game("g");
+        let game = t.path().join("game");
+        put(game.join("dinput8.dll"), crate::fluffy::paks::DIRECTORY_LOADER);
+        put(game.join("re2_fw_config.txt"), "IntegrityCheckBypass_LoadPakDirectory=true");
+        put(dirs.overwrite().join("pak_mods/x0002-reserved.pak"), "reserved");
+        let mut list = crate::ModList::new("g", "Monster Hunter Wilds");
+        for id in ["first", "disabled", "last"] {
+            put(dirs.mod_dir(id).join("Armor.pak"), id);
+            put(dirs.mod_dir(id).join("nested/common.bin"), id);
+            list.put_installed(crate::Package { id: id.into(), enabled: id != "disabled", ..Default::default() }, None);
+        }
+        let project = |list: &crate::ModList, backend| {
+            let enabled = crate::layers::enabled_layers(list);
+            let roots: Vec<_> = enabled.iter().map(|l| l.path(&dirs)).collect();
+            let planner = crate::providers::planner(crate::games::find(Some("2246340"), ""), Default::default(), &enabled);
+            prepare_layers(&dirs, &game, &roots, &planner, &crate::order::output_indices(list, &enabled), backend).unwrap()
+        };
+        let (tree, count) = project(&list, DeploymentBackend::FuseOverlayfs);
+        assert_eq!(count, 2);
+        assert!(options(2, DeploymentBackend::FuseOverlayfs).starts_with("lowerdir=001:000:game,upperdir=upper,workdir=work,"));
+        assert_eq!(fs::read_to_string(tree.join("000/pak_mods/x0003-Armor.pak")).unwrap(), "first");
+        assert_eq!(fs::read_to_string(tree.join("001/pak_mods/x0004-Armor.pak")).unwrap(), "last");
+        assert!(!tree.join("002").exists());
+        assert_eq!(fs::read_to_string(tree.join("001/nested/common.bin")).unwrap(), "last");
+        put(tree.join("upper/nested/cache.bin"), "cache");
+        list.layer_order.reverse();
+        let (tree, count) = project(&list, DeploymentBackend::FuseOverlayfs);
+        assert_eq!(count, 2);
+        assert_eq!(fs::read_to_string(tree.join("000/pak_mods/x0003-Armor.pak")).unwrap(), "last");
+        assert_eq!(fs::read_to_string(tree.join("upper/nested/cache.bin")).unwrap(), "cache");
+        assert_eq!(fs::read_to_string(dirs.mod_dir("last").join("Armor.pak")).unwrap(), "last");
+        assert!(!game.join("pak_mods").exists());
+
+        for (first, last) in [("last", "first"), ("first", "last")] {
+            let (tree, count) = project(&list, DeploymentBackend::ConsolidatedFuseOverlayfs);
+            assert_eq!(count, 1);
+            assert!(options(count, DeploymentBackend::ConsolidatedFuseOverlayfs).starts_with("lowerdir=000:game,"));
+            assert!(!tree.join("001").exists());
+            assert_eq!(fs::read_to_string(tree.join("000/pak_mods/x0003-Armor.pak")).unwrap(), first);
+            assert_eq!(fs::read_to_string(tree.join("000/pak_mods/x0004-Armor.pak")).unwrap(), last);
+            assert_eq!(fs::read_to_string(tree.join("000/nested/common.bin")).unwrap(), last);
+            assert!(!tree.join("000/Armor.pak").exists());
+            assert_eq!(fs::read_to_string(tree.join("upper/nested/cache.bin")).unwrap(), "cache");
+            list.layer_order.reverse();
+        }
+    }
+
+    #[test]
     fn consolidation_merges_directories_and_replaces_files_without_following_links() {
         use std::os::unix::fs::{symlink, MetadataExt};
         let t = tempfile::tempdir().unwrap();

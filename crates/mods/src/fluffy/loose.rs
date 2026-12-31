@@ -231,7 +231,7 @@ mod tests {
             assert!(!conflicts::compute(&dirs, &list).per_mod["native"].fully_overridden);
             let enabled = crate::layers::enabled_layers(&list);
             let paths: Vec<_> = enabled.iter().map(|layer| layer.path(&dirs)).collect();
-            let setup = paks::Setup { loose, enabled: &enabled };
+            let setup = paks::Setup { layout: known.unwrap().paks, loose, enabled: &enabled };
             let check = || {
                 assert_eq!(fs::read(game.join(target)).unwrap(), b"converted");
                 assert!(!game.join(source).exists());
@@ -241,8 +241,11 @@ mod tests {
             deployed.restore().unwrap();
             assert!(!game.join(target).exists());
 
+            // A mixed archive still gets its normal PAK number.
+            put(dirs.mod_dir("steam").join("mixed.pak"), "pak");
             let plan = setup.plan(&game, &paths, &dirs.overwrite()).unwrap();
             assert_eq!(plan[&1][source], target);
+            assert!(plan[&1]["mixed.pak"].ends_with(".patch_001.pak"));
 
             #[cfg(not(windows))]
             if Path::new("/dev/fuse").exists() && crate::tool::fusermount().is_some() && crate::tool::find(temp.path()).is_some() {
@@ -258,6 +261,7 @@ mod tests {
                 };
                 let mounted = crate::apply::apply(&req, &mut |_| {}, &std::sync::atomic::AtomicBool::new(false)).unwrap().unwrap();
                 check();
+                assert_eq!(fs::read(game.join(&plan[&1]["mixed.pak"])).unwrap(), b"pak");
                 drop(mounted);
                 assert!(!game.join(target).exists());
             }
@@ -266,7 +270,7 @@ mod tests {
             assert_eq!(fs::read(dirs.mod_dir("native").join(target)).unwrap(), b"native");
 
             put(dirs.mod_dir("steam").join(target), "bundled");
-            assert!(setup.plan(&game, &paths, &dirs.overwrite()).unwrap().get(&1).is_none_or(|paths| !paths.contains_key(source)));
+            assert!(!setup.plan(&game, &paths, &dirs.overwrite()).unwrap()[&1].contains_key(source));
             put(dirs.mod_dir("steam").join("natives/STM/pl/b.mesh"), "second");
             assert_eq!(loose.renames(&enabled[1], &paths[1]).len(), 1);
             list.mods[1].install_folder = Some(".".into());

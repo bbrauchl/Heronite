@@ -11,6 +11,41 @@ Install and enable the [Fluffy extension](extension/examples/fluffy) to
 import or update Fluffy packages in this build. Previously installed options
 and loadouts work even when the extension is disabled.
 
+## Fluffy PAK compatibility
+
+**Bare PAKs are a Fluffy compatibility case.** A supported game's PAK rules
+also apply to a standalone `.pak` or a ZIP without `modinfo.ini` containing
+a PAK at the payload root or directly under `pak_mods/`. An inherited ZIP
+folder leaves these files available to Fluffy. Explicit ZIP destinations
+opt out, including an explicit game-root destination. PAKs inside unrelated
+subdirectories, FOMOD placements and Thunderstore packages keep their paths.
+Games without a PAK profile, including Monster Hunter World, skip allocation.
+
+Heronite rebuilds the PAK filenames on **every launch**. No refresh or
+reinstallation is needed after a game update. Numbers follow active layer
+order, then case-insensitive source path within each layer.
+Fixed placements and persistent writes also reserve slots. The stored mod
+files keep their original names.
+
+`pak_mods/` is an optional folder where REFramework looks for additional
+archives. Heronite follows Fluffy's naming convention in that folder.
+For example, `Cape.pak` becomes `pak_mods/x0000-Cape.pak` even if the game
+already has 15 official patches. If the highest existing prefix is `x0004-`,
+Heronite starts at `x0005-`. It replaces a previous prefix on an imported
+PAK when assigning the new number. REFramework builds that read files in
+directory listing order may load PAKs in a different order than their names
+suggest.
+
+The Fluffy provider chooses placement automatically on every launch. It
+uses `pak_mods/` only when the game supports it, the active `dinput8.dll`
+supports directory loading and `IntegrityCheckBypass_LoadPakDirectory` is
+enabled in `re2_fw_config.txt`. The lookup includes active layers and
+persistent game writes. With an older or missing loader, a missing setting
+or directory loading turned off, Heronite uses numbered patches at the
+game root. For example, Wilds sub-patch 015 is followed by
+`re_chunk_000.pak.sub_000.pak.patch_016.pak`. Heronite creates no dummy
+patches and leaves REFramework's settings untouched.
+
 ## Provider boundary
 
 - [Mod providers](extension/mod-providers.md) describe options and layers
