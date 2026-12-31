@@ -2,28 +2,39 @@
 //! FOMOD installer can ask its questions), [`commit`] builds the mod folder.
 
 mod place;
-pub mod providers;
 mod scan;
 mod stage;
 
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use heronite_i18n::tr;
-use heronite_installer::engine::CANCELLED;
 
 use crate::fsutil::{entries, remove_any};
-use crate::games::{Kind, Profile};
-use crate::model::{CopyRule, ModEntry, ModList, ModSource};
+use crate::games::Profile;
+use crate::model::{ModEntry, ModList};
 use crate::paths::{safe_name, GameDirs};
-use crate::{layout, store};
-use place::{components, resolve, Placer, Transfer};
+use crate::store;
+use place::components;
 pub(crate) use scan::scan;
 
 pub use scan::{exe_dirs, is_proxy_dll, proxy_dlls, PROXY_DLLS};
 pub use stage::{find_fomod, stage, sweep, Source, Staged};
+
+/// Normalizes a user-selected game-relative directory. `.` selects the game folder itself.
+pub fn normalize_install_folder(path: &str) -> Result<String, String> {
+    let invalid = || tr!("Choose a folder inside the game folder.").to_string();
+    if path.starts_with(['/', '\\']) || path.contains([':', '*', '?', '"', '<', '>', '|']) || path.chars().any(char::is_control) {
+        return Err(invalid());
+    }
+    let parts = components(path).map_err(|_| invalid())?;
+    if parts.iter().any(|part| part.ends_with(['.', ' '])) {
+        return Err(invalid());
+    }
+    Ok(if parts.is_empty() { ".".into() } else { parts.join("/") })
+}
 
 /// The installed mod's files do not line up with the game: none of its
 /// top-level names is a folder or file of the game folder, the first folder
@@ -51,14 +62,8 @@ pub fn looks_misplaced(mod_dir: &Path, game_dir: &Path, profile: &Profile) -> bo
     !top.iter().any(fits)
 }
 
-/// What goes where.
-pub enum Plan {
-    /// [`layout::auto`] decides.
-    Auto,
-    /// The FOMOD wizard's result: sources relative to [`Staged::fomod`],
-    /// destinations relative to the mod root of the game (`Data`).
-    Rules(Vec<CopyRule>),
-}
+pub mod providers;
+pub use providers::Plan;
 
 pub struct InstallCtx<'a> {
     pub dirs: &'a GameDirs,
@@ -67,22 +72,17 @@ pub struct InstallCtx<'a> {
     pub profile: &'a Profile,
 }
 
-struct Job {
-    source: String,
-    destination: String,
-    priority: i64,
-}
-
 /// Builds `mods/<id>` from `staged` and adds `entry` to the list (saved).
 pub fn commit(
     ctx: &InstallCtx,
     list: &mut ModList,
     staged: &Staged,
     plan: Plan,
-    entry: ModEntry,
+    mut entry: ModEntry,
     replace: Option<&str>,
     cancel: &AtomicBool,
 ) -> Result<String, String> {
+    entry.install_folder = entry.install_folder.as_deref().map(normalize_install_folder).transpose()?;
     let id = pick_id(list, &entry, replace);
     let mods_dir = ctx.dirs.mods_dir();
     let partial = mods_dir.join(format!("{id}.partial"));
@@ -90,22 +90,10 @@ pub fn commit(
     remove_any(&partial).map_err(|e| format!("{}: {e}", partial.display()))?;
     fs::create_dir(&partial).map_err(|e| format!("{}: {e}", partial.display()))?;
 
+    let previous = replace.and_then(|old| list.get(old)).or_else(|| list.get(&id));
     let seeds = spelling_seeds(ctx, list, &[replace.unwrap_or(""), &id]);
-    let built = build(ctx, staged, plan, &entry, &partial, seeds, cancel);
-    let scanned = match built {
-        Ok(()) => {
-            let exe_dirs = ctx.game_dir.map(scan::exe_dirs).unwrap_or_default();
-            let found = scan(&partial, (ctx.profile.kind == Kind::Bethesda).then_some(ctx.profile.mod_root.as_str()), &exe_dirs);
-            // A Thunderstore modpack is only a manifest: it stays in the list so
-            // its dependencies keep meaning.
-            if found.files == 0 && !matches!(entry.source, ModSource::Thunderstore { .. }) {
-                Err(tr!("The archive has no files to install").to_string())
-            } else {
-                Ok(found)
-            }
-        }
-        Err(e) => Err(e),
-    };
+    let job = providers::Build { ctx, staged, into: &partial, seeds, cancel };
+    let scanned = plan.build(job, &mut entry, previous);
     let found = match scanned {
         Ok(f) => f,
         Err(e) => {
@@ -114,7 +102,6 @@ pub fn commit(
         }
     };
 
-    let mut entry = entry;
     entry.name = if entry.name.trim().is_empty() { id.clone() } else { entry.name.trim().to_string() };
     entry.id = id.clone();
     entry.installed_at = store::now_rfc3339();
@@ -139,61 +126,27 @@ fn pick_id(list: &ModList, entry: &ModEntry, replace: Option<&str>) -> String {
 }
 
 fn spelling_seeds(ctx: &InstallCtx, list: &ModList, except: &[&str]) -> Vec<PathBuf> {
-    let mods = list.mods.iter().filter(|m| !except.contains(&m.id.as_str())).map(|m| ctx.dirs.mod_dir(&m.id)).filter(|d| d.is_dir());
+    let mods = list
+        .mods
+        .iter()
+        .filter(|m| !except.contains(&m.id.as_str()))
+        .flat_map(crate::layers::layers)
+        .map(|layer| layer.path(ctx.dirs))
+        .filter(|d| d.is_dir());
     ctx.game_dir.map(Path::to_path_buf).into_iter().chain(mods).collect()
 }
 
-fn build(
-    ctx: &InstallCtx,
-    staged: &Staged,
-    plan: Plan,
-    entry: &ModEntry,
-    into: &Path,
-    seeds: Vec<PathBuf>,
-    cancel: &AtomicBool,
-) -> Result<(), String> {
-    let (src_root, rules, mode) = match plan {
-        Plan::Auto => {
-            let rules = layout::auto(&staged.root, ctx.profile, ctx.game_dir, &entry.source);
-            (staged.root.as_path(), rules, if staged.owned { Transfer::Move } else { Transfer::Copy })
-        }
-        Plan::Rules(rules) => {
-            let root = staged.fomod.as_deref().unwrap_or(&staged.root);
-            let rules =
-                rules.into_iter().map(|r| CopyRule { destination: join_root(&ctx.profile.mod_root, &r.destination), ..r }).collect();
-            (root, rules, if staged.owned { Transfer::Link } else { Transfer::Copy })
-        }
-    };
-    let mut jobs: Vec<Job> =
-        rules.into_iter().map(|r| Job { source: r.source, destination: r.destination, priority: r.priority }).collect();
-    jobs.sort_by_key(|j| j.priority);
-
-    let mut placer = Placer::new(into, seeds, mode, cancel);
-    for job in &jobs {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(CANCELLED.to_string());
-        }
-        let Some((src, is_dir)) = resolve(src_root, &job.source)? else {
-            log::info!("mods: skipping {}: not in the archive", job.source);
-            continue;
-        };
-        let mut dest = components(&job.destination)?;
-        let names_the_file = job.destination.is_empty() || job.destination.ends_with(['/', '\\']);
-        if !is_dir && names_the_file {
-            dest.push(src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-        }
-        placer.place(&src, is_dir, &dest)?;
+pub fn entry_looks_misplaced(entry: &ModEntry, dirs: &GameDirs, game_dir: &Path, profile: &Profile) -> bool {
+    if entry.components.is_some() {
+        // The package specifies explicit game-relative paths, including
+        // directories the game may only create once the mod is loaded.
+        return false;
     }
-    Ok(())
-}
-
-fn join_root(mod_root: &str, destination: &str) -> String {
-    let dest = destination.trim_start_matches(['/', '\\']);
-    match (mod_root.is_empty(), dest.is_empty()) {
-        (true, _) => dest.to_string(),
-        (false, true) => format!("{mod_root}/"),
-        (false, false) => format!("{mod_root}/{dest}"),
+    let mut profile = profile.clone();
+    if let Some(folder) = entry.install_folder.as_ref().filter(|_| entry.fomod.is_none()) {
+        profile.mod_root.clone_from(folder);
     }
+    looks_misplaced(&dirs.mod_dir(&entry.id), game_dir, &profile)
 }
 
 fn put_in_place(dirs: &GameDirs, list: &mut ModList, partial: &Path, entry: ModEntry, replace: Option<&str>) -> Result<(), String> {
@@ -236,7 +189,8 @@ fn put_in_place(dirs: &GameDirs, list: &mut ModList, partial: &Path, entry: ModE
 mod tests {
     use super::*;
     use crate::games::find;
-    use crate::model::GameLinks;
+    use crate::model::{CopyRule, GameLinks};
+    use crate::options;
     use crate::paths::ModsRoot;
     use std::path::PathBuf;
 
@@ -286,6 +240,56 @@ mod tests {
 
     const SKYRIM: &str = "489830";
     static NO: AtomicBool = AtomicBool::new(false);
+
+    #[test]
+    fn overlay_settings_accept_directories_and_supported_containers() {
+        let e = env("123");
+        let mut m = entry("test");
+        for path in ["local.ZIP", "data.tar", "data.tar.gz", "data.tar.xz", "data.tar.zst", "data.rar", "data.7z", e.src.to_str().unwrap()]
+        {
+            m.archive = Some(path.into());
+            assert!(providers::Overlay::configurable(&m), "{path}");
+        }
+        m.archive = Some("loose.pak".into());
+        assert!(!providers::Overlay::configurable(&m));
+        m.archive = Some("installer.7z".into());
+        m.provider = Some(providers::Provider::Fluffy);
+        assert!(!providers::Overlay::configurable(&m));
+    }
+
+    #[test]
+    fn install_folders_are_relative_to_the_game() {
+        assert_eq!(normalize_install_folder("reframework\\autorun/").unwrap(), "reframework/autorun");
+        assert_eq!(normalize_install_folder(".").unwrap(), ".");
+        for path in ["/tmp", "../mods", "mods/../other", "C:\\Game", "\\\\server\\Game", "mods/.. /other"] {
+            assert!(normalize_install_folder(path).is_err(), "accepted {path}");
+        }
+    }
+
+    #[test]
+    fn custom_provider_layers_survive_reload_without_the_provider() {
+        let e = env("12345");
+        put(e.src.join("a.bin"), "mod");
+        let staged = e.folder();
+        let package = entry("Test");
+        let plan = providers::inspect(&staged, &package, "demo", &["options.json".into()], &[], |_| {
+            Ok(serde_json::json!({"components":[{
+                "key":"base", "name":"Base", "enabled":true,
+                "files":[{"source":0, "into":"Data/sub"}]
+            }]}))
+        })
+        .unwrap()
+        .unwrap();
+        let mut list = ModList::new("g", "Game");
+        let id = commit(&e.ctx(), &mut list, &staged, plan, package, None, &NO).unwrap();
+        let mut saved = store::load(&e.dirs);
+        assert_eq!(saved.get(&id).unwrap().provider.as_ref().and_then(|p| p.extension()), Some("demo"));
+        let layers = crate::layers::enabled_layers(&saved);
+        assert_eq!(layers.len(), 1);
+        assert_eq!(fs::read(layers[0].path(&e.dirs).join("Data/sub/a.bin")).unwrap(), b"mod");
+        assert!(options::select_part(&mut saved, &id, "base", false));
+        assert!(crate::layers::enabled_layers(&saved).is_empty());
+    }
 
     #[test]
     fn auto_install_unwraps_and_spells_like_the_game() {
