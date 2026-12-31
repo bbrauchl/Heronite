@@ -32,6 +32,8 @@ impl DeploymentBackend {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ModList {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub installers: Vec<String>,
     pub format: u32,
     /// `runner_appName` of the Collection game.
     pub game_key: String,
@@ -96,6 +98,8 @@ pub struct ModEntry {
     pub summary: Option<String>,
     pub picture: Option<String>,
     pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installer: Option<crate::provider::Installer>,
     pub source: ModSource,
     pub installed_at: String,
     /// Files and bytes in the mod folder.

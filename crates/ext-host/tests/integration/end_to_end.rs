@@ -518,3 +518,35 @@ fn ureq_list_fetcher_refuses_non_https_and_credentials_and_budget_caps() {
     assert!(budget.take_request().is_err(), "request cap enforced");
     assert!(budget.record_bytes(51).is_err(), "total byte cap enforced");
 }
+
+#[test]
+fn installer_uses_an_invocation_scoped_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = SupervisorConfig::new(env!("CARGO_BIN_EXE_heronite-ext-host"));
+    cfg.sandboxed = false;
+    let manager =
+        ExtManager::with_secrets(dir.path().join("root"), cfg, Arc::new(MockLibraryHost::new()), Arc::new(MemorySecretBackend::new()));
+    let id = "seasonal-textures";
+    manager.register_dev(std::path::Path::new("../ext/tests/addons/seasonal-textures")).unwrap();
+    assert_eq!(manager.mod_providers()[0].1.id, "seasons");
+    let mut req = json!({"api":1,"provider":"seasons","op":"probe","game":{"product":"steam:12345"},"input":{"handle":"input"}});
+    let handler = "onModProvider";
+    let meta = manager
+        .invoke_provider(
+            id,
+            handler,
+            req.clone(),
+            Arc::new(|op, args| {
+                assert_eq!(op, "mods.readText");
+                assert_eq!(args["path"], "seasons.json");
+                Ok(json!(r#"{"format":"seasonal-textures","name":"Forest"}"#))
+            }),
+        )
+        .unwrap();
+    assert_eq!(meta["name"], "Forest");
+    assert!(manager.invoke(id, handler, req.clone(), InvokeOptions::command()).is_err());
+    req["op"] = json!("plan");
+    req["config"] = json!({"version":1,"values":{"snow":true}});
+    let plan = manager.invoke(id, handler, req, InvokeOptions::command()).unwrap();
+    assert_eq!(plan["layer"]["files"][1]["to"], "Data/ground.dds");
+}

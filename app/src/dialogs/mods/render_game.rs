@@ -66,6 +66,16 @@ impl ModsPanel {
                 .child(panel().gap(px(5.)).child(labeled(tr!("Deployment backend"), selector)).child(note(description.into())))
         };
 
+        let mut installers = vec![];
+        for (key, label) in crate::services::mods::providers::installers(&self.game) {
+            let on = v.g.list.installers.contains(&key);
+            let text = format!("{label} ({key}) · {}", if on { tr!("Disable") } else { tr!("Enable") });
+            installers.push(
+                button_sm(format!("mods-provider-{key}"), ButtonKind::Glass, text).on_click(
+                    cx.listener(move |this, _, _, cx| this.service.update(cx, |s, cx| s.set_installer(&this.key, key.clone(), cx))),
+                ),
+            );
+        }
         let dir = self.store_dir(cx);
         let open_dir = dir.clone();
         let storage = panel().gap(px(10.)).child(
@@ -148,6 +158,9 @@ impl ModsPanel {
             .child(sites)
             .child(caption(tr!("Where mods go")))
             .child(place)
+            .when(!installers.is_empty(), |d| {
+                d.child(caption(tr!("Allow extensions to read mod inputs for this game"))).children(installers)
+            })
             .child(caption(tr!("Storage")))
             .child(storage)
             .child(caption(tr!("Start over")))

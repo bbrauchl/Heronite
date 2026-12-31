@@ -23,7 +23,7 @@ struct Build {
     previous: Option<FomodChoices>,
 }
 
-fn cancelled() -> String {
+pub(super) fn cancelled() -> String {
     tr!("The installation was cancelled").to_string()
 }
 
@@ -60,24 +60,29 @@ fn install_archive(env: &JobEnv, path: &Path, build: Build) -> Result<Built, Str
     let source = if path.is_dir() { Source::Folder(path.to_path_buf()) } else { Source::Archive(path.to_path_buf()) };
     let staged = install::stage(&dirs, &source, &env.cancel)?;
 
-    let plan = match staged.fomod.as_deref() {
-        Some(root) => {
-            let mod_dirs =
-                dirs.enabled_layers(&list).filter(|(m, _)| replace.as_deref() != Some(m.id.as_str())).map(|(_, root)| root).collect();
-            let state = file_state(found.dir.clone(), profile.mod_root.clone(), mod_dirs);
-            ask_installer(env, root, &mut entry, state, previous.as_ref())?
-        }
-        None => {
-            if fomod::find_scripted(&staged.root).is_some() {
-                env.notice(
-                    tr!(
-                        "{name} has a scripted installer, which Heronite cannot run: its files were put in as they are",
-                        name = entry.name.clone()
-                    ),
-                    false,
-                );
+    let old = replace.as_deref().and_then(|id| list.get(id)).cloned();
+    let plan = if let Some(plan) = super::providers::plan(env, &list, &staged, &mut entry, old.as_ref(), found.native)? {
+        plan
+    } else {
+        match staged.fomod.as_deref() {
+            Some(root) => {
+                let mod_dirs =
+                    dirs.enabled_layers(&list).filter(|(m, _)| replace.as_deref() != Some(m.id.as_str())).map(|(_, root)| root).collect();
+                let state = file_state(found.dir.clone(), profile.mod_root.clone(), mod_dirs);
+                ask_installer(env, root, &mut entry, state, previous.as_ref())?
             }
-            Plan::Auto
+            None => {
+                if fomod::find_scripted(&staged.root).is_some() {
+                    env.notice(
+                        tr!(
+                            "{name} has a scripted installer, which Heronite cannot run: its files were put in as they are",
+                            name = entry.name.clone()
+                        ),
+                        false,
+                    );
+                }
+                Plan::Auto
+            }
         }
     };
 
@@ -87,6 +92,15 @@ fn install_archive(env: &JobEnv, path: &Path, build: Build) -> Result<Built, Str
         // The commit writes the list it is given: keep the others' writes out, and give it the latest list so a toggle made meanwhile is not lost.
         let _io = env.shared.lock_io();
         list = env.shared.list();
+        if let Some(previous) = &old {
+            if list.get(&previous.id).is_none_or(|current| {
+                current.installed_at != previous.installed_at
+                    || current.installer != previous.installer
+                    || current.source != previous.source
+            }) {
+                return Err("The installed mod changed during configuration".into());
+            }
+        }
         install::commit(&ctx, &mut list, &staged, plan, entry, replace.as_deref(), &env.cancel)?
     };
     let built = list.get(&id).cloned().ok_or_else(|| tr!("The mod was not added to the list").to_string())?;

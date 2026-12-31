@@ -56,7 +56,7 @@ pub use events::{
     achievements_unlocked, game_running, mode_changed, page_changed, picked_changed, selection_changed, selection_cleared, view_changed,
 };
 pub use interaction::Reply;
-pub use launch::before_launch;
+pub use launch::{before_launch, provider_manager};
 pub use library_host::AppLibraryHost;
 #[allow(unused_imports, reason = "the extensions dialog and Settings → Extensions reach these through here")]
 pub use lists::{Inspected, ListsState};

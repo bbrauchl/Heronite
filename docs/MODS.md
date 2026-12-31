@@ -93,14 +93,14 @@ mod folders stay separate. Switching modes requires no reinstall.
 On Windows, Heronite places files in the game folder and keeps a journal
 for restoration. It preserves the Linux setting when saving the list.
 
-## Proposed extension boundary
+## Extension boundary
 
-Today the installers and site integrations are native. The
+Native installers and site integrations remain available. The
 [source provider proposal](extension/source-providers.md) covers finding
 a mod, downloading a specific file and checking it for updates. A local
 archive or folder skips this step.
 
-The [mod provider proposal](extension/mod-providers.md) covers installation
+The [mod provider API](extension/mod-providers.md) covers installation
 and configuration of one mod.
 
 1. A provider declares the games and formats it supports. Heronite offers

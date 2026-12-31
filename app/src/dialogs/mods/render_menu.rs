@@ -42,12 +42,16 @@ impl ModsPanel {
         });
         if m.archive.is_some() {
             let id = id.clone();
-            panel = panel.child(item("reinstall", Icon::Refresh, tr!("Reinstall")).on_click(cx.listener(move |this, _, _, cx| {
-                this.menu = None;
-                let key = this.key.clone();
-                this.service.update(cx, |s, cx| s.reinstall(&key, &id, cx));
-                cx.notify();
-            })));
+            panel = panel.child(
+                item("reinstall", Icon::Refresh, if m.installer.is_some() { tr!("Configure") } else { tr!("Reinstall") }).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.menu = None;
+                        let key = this.key.clone();
+                        this.service.update(cx, |s, cx| s.reinstall(&key, &id, cx));
+                        cx.notify();
+                    }),
+                ),
+            );
         }
         panel = panel.child({
             let id = id.clone();

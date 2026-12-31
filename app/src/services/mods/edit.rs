@@ -166,6 +166,22 @@ impl ModsService {
         self.edit_list(game_key, false, |list| std::mem::replace(&mut list.deployment_backend, backend) != backend, cx);
     }
 
+    pub(crate) fn set_installer(&mut self, game_key: &str, key: String, cx: &mut Context<Self>) {
+        self.edit_list(
+            game_key,
+            false,
+            |list| {
+                if list.installers.contains(&key) {
+                    list.installers.retain(|k| k != &key)
+                } else {
+                    list.installers.push(key)
+                }
+                true
+            },
+            cx,
+        );
+    }
+
     pub(super) fn edit_active(&mut self, game_key: &str, on: bool, cx: &mut Context<Self>) {
         let written = self.games.get(game_key).map(|g| g.overwrite).unwrap_or_default();
         let changed = self.edit_list(

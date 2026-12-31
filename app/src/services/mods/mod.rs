@@ -9,6 +9,7 @@ mod links;
 mod load;
 mod loaders;
 mod probe;
+pub(crate) mod providers;
 mod steam;
 mod updates;
 

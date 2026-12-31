@@ -23,6 +23,7 @@ pub mod nexus;
 pub mod overwrite;
 pub mod paths;
 pub mod plugins;
+pub mod provider;
 pub mod store;
 pub mod support;
 pub mod thunderstore;

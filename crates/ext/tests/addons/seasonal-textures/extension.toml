@@ -1,0 +1,15 @@
+api = 1
+id = "seasonal-textures"
+name = "Seasonal textures"
+version = "1.0.0"
+author = "Heronite"
+license = "GPL-3.0-only"
+description = "Example game-specific texture installer with a winter option."
+main = "main.js"
+
+[[contributes.mod_providers]]
+api = 1
+id = "seasons"
+label = "Seasonal textures"
+products = ["steam:12345", "gog:67890"]
+markers = ["seasons.json"]
