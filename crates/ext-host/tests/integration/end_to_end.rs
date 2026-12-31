@@ -518,3 +518,32 @@ fn ureq_list_fetcher_refuses_non_https_and_credentials_and_budget_caps() {
     assert!(budget.take_request().is_err(), "request cap enforced");
     assert!(budget.record_bytes(51).is_err(), "total byte cap enforced");
 }
+
+#[test]
+fn fluffy_proposes_components_in_an_extension_host_and_unregisters() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = SupervisorConfig::new(env!("CARGO_BIN_EXE_heronite-ext-host"));
+    cfg.sandboxed = false;
+    let manager =
+        ExtManager::with_secrets(dir.path().join("root"), cfg, Arc::new(MockLibraryHost::new()), Arc::new(MemorySecretBackend::new()));
+    let path = std::path::Path::new("../../docs/extension/examples/fluffy");
+    let pkg = package::read(path).unwrap();
+    let installed = manager.store().install(&pkg, "test", InstallOrigin::File, &[]).unwrap().installed;
+    manager.register_installed(&installed).unwrap();
+    let providers = manager.mod_providers();
+    assert_eq!(providers.len(), 1);
+    assert_eq!(providers[0].0, "fluffy");
+    let input = json!({"api":1, "name":"Armour", "entries":[
+        {"path":"Blue","folder":true},
+        {"path":"Blue/modinfo.ini","folder":false, "metadata":"Name=Blue\nNameAsBundle=Colours"},
+        {"path":"Blue/natives","folder":true}
+    ]});
+    let result = manager.invoke("fluffy", "onModInstall", input, InvokeOptions::event()).unwrap();
+    assert!(result.get("layerPolicy").is_none());
+    let option = &result["components"][0];
+    assert_eq!(option["key"], "Blue");
+    assert_eq!(option["group"], "Colours");
+    assert_eq!(option["files"], json!([{"source":2}]));
+    manager.unregister("fluffy");
+    assert!(manager.mod_providers().is_empty());
+}

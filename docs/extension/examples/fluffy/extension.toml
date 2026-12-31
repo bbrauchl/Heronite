@@ -1,0 +1,30 @@
+api = 1
+id = "fluffy"
+name = "Fluffy mod installer"
+version = "0.5.0"
+author = "Heronite contributors"
+license = "GPL-3.0-only"
+homepage = "https://github.com/bbrauchl/Heronite"
+description = "Imports Fluffy mod options, previews, dependencies and game-relative file mappings into the native Mods panel."
+main = "main.js"
+
+[permissions.mod_provider]
+api = 1
+metadata = "modinfo.ini"
+opaque_folders = ["natives", "nativePC", "reframework", "pak_mods", "fomod"]
+steam_ids = [
+  "582010", "1446780", "2246340", "2852190", "2050650", "883710", "952060",
+  "21690", "221040", "418370", "1196590", "3764200", "601150", "2054970",
+  "1364780", "2527390", "2510710", "3357650", "1375400", "2187220",
+  "3046600", "2638890", "3500390"
+]
+titles = [
+  "Monster Hunter: World", "Monster Hunter World: Iceborne", "Monster Hunter Rise",
+  "Monster Hunter Wilds", "Monster Hunter Stories 3: Twisted Reflection", "Monster Hunter Stories 3",
+  "Resident Evil 4", "Resident Evil 2", "Resident Evil 3", "Resident Evil 5", "Resident Evil 6",
+  "Resident Evil 7 Biohazard", "Resident Evil Village", "Resident Evil Requiem",
+  "Devil May Cry 5", "Dragon's Dogma 2", "Street Fighter 6", "Dead Rising Deluxe Remaster",
+  "Kunitsu-Gami: Path of the Goddess", "Pragmata", "Ghosts 'n Goblins Resurrection",
+  "Apollo Justice: Ace Attorney Trilogy", "Onimusha 2: Samurai's Destiny", "Onimusha 2",
+  "Onimusha: Way of the Sword", "Onimusha 5", "Mega Man Star Force Legacy Collection"
+]

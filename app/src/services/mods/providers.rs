@@ -41,9 +41,10 @@ pub(super) fn plan(
         return Ok(Plan::Auto);
     }
     // Never downgrade a managed package to a ZIP because its provider
-    // disappeared.
+    // disappeared. Legacy multi-option installs used the built-in reader.
     let required = previous.and_then(|p| match &p.provider {
         Some(provider) => provider.extension(),
+        None if p.components.is_some() => Some("fluffy"),
         None => None,
     });
     if let Some(manager) = manager {
@@ -80,23 +81,7 @@ mod tests {
 
     #[test]
     fn product_matches_are_scoped_and_do_not_expose_personal_titles() {
-        let m = heronite_ext::manifest::parse(
-            r#"api = 1
-id = "demo"
-name = "Demo installer"
-version = "1.0.0"
-author = "Heronite contributors"
-license = "GPL-3.0-only"
-description = "Fixture for permission and product matching tests."
-main = "main.js"
-[permissions.mod_provider]
-api = 1
-metadata = "modinfo.ini"
-steam_ids = ["582010"]
-titles = ["Monster Hunter Rise"]
-"#,
-        )
-        .unwrap();
+        let m = heronite_ext::manifest::parse(include_str!("../../../../docs/extension/examples/fluffy/extension.toml")).unwrap();
         let mut spec = m.permissions.mod_provider.unwrap();
         spec.products.push("gog:123".into());
         assert_eq!(game_match(&spec, None, "Private", "gog:123"), Some(serde_json::json!({"product":"gog:123"})));
