@@ -3691,6 +3691,7 @@ version = "2.6.0"
 dependencies = [
  "heronite-ext",
  "heronite-ext-runtime",
+ "heronite-mods",
  "heronite-testing",
  "parking_lot",
  "serde_json",
