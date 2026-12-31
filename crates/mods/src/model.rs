@@ -13,10 +13,10 @@ pub const FORMAT: u32 = 1;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DeploymentBackend {
-    #[default]
     FuseOverlayfs,
     ConsolidatedFuseOverlayfs,
     #[serde(other)]
+    #[default]
     ConsolidatedStaticNlink,
 }
 
