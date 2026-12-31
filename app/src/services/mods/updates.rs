@@ -39,6 +39,8 @@ impl ModsService {
     pub(super) fn look_for_updates(&mut self, game_key: &str, cx: &mut Context<Self>) {
         let (Some(game), Some(shared)) = (self.games.get(game_key), self.shared.get(game_key).cloned()) else { return };
         let has_nexus = game.list.mods.iter().any(|m| matches!(m.source, ModSource::Nexus { .. }));
+        let source_game = self.sources.get(game_key).cloned();
+        let native = game.info.native;
         let key_of_account = self.account.as_ref().map(|a| a.api_key.clone());
         let key = game_key.to_string();
         if has_nexus && key_of_account.is_none() {
@@ -46,12 +48,33 @@ impl ModsService {
         }
         cx.spawn(async move |this, cx| {
             let list = shared.list();
-            let found = cx.background_spawn(async move { look(&list, key_of_account.as_deref()) }).await;
+            let snapshot = list.clone();
+            let (found, unavailable) = cx
+                .background_spawn(async move {
+                    let mut found = look(&list, key_of_account.as_deref());
+                    let mut unavailable = false;
+                    if let Some(game) = source_game {
+                        for m in &list.mods {
+                            if matches!(m.source, ModSource::Extension { .. }) {
+                                match super::sources::check(&game, native, m) {
+                                    Ok(update) => {
+                                        found.insert(m.id.clone(), update);
+                                    }
+                                    Err(_) => unavailable = true,
+                                }
+                            }
+                        }
+                    }
+                    (found, unavailable)
+                })
+                .await;
             this.update(cx, |s, cx| {
                 let (n, list) = shared.edit(|l| {
                     for (id, update) in found {
                         if let Some(m) = l.get_mut(&id) {
-                            m.update = update;
+                            if snapshot.get(&id).is_some_and(|old| old.source == m.source && old.installed_at == m.installed_at) {
+                                m.update = update;
+                            }
                         }
                     }
                     l.mods.iter().filter(|m| m.update.is_some()).count()
@@ -62,6 +85,7 @@ impl ModsService {
                 cx.emit(ModsEvent::Changed { game_key: key.clone() });
                 s.save_later(&key, cx);
                 let message = match n {
+                    0 if unavailable => "Some sources could not check for updates".into(),
                     0 => tr!("All the mods are up to date").to_string(),
                     n => trn!(n, "{n} mod has a newer version", "{n} mods have a newer version"),
                 };

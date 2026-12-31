@@ -426,6 +426,10 @@ impl ExtManager {
         self.broker.context(ext_id).map(|c| c.settings.clone())
     }
 
+    pub fn source_providers(&self) -> Vec<(String, crate::manifest::SourceProvider)> {
+        self.manifests.read().iter().flat_map(|(id, m)| m.contributes.source_providers.iter().cloned().map(|p| (id.clone(), p))).collect()
+    }
+
     /// Invokes an exported handler of `ext_id` without a user-gesture token.
     pub fn invoke(&self, ext_id: &str, handler: &str, args: Value, opts: InvokeOptions) -> Result<Value, ExtError> {
         self.supervisor.invoke(ext_id, handler, args, opts)

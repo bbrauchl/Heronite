@@ -32,11 +32,12 @@ pub(super) fn files(n: u64) -> String {
     trn!(n, "{n} file", "{n} files")
 }
 
-pub(super) fn source_label(source: &ModSource) -> &'static str {
+pub(super) fn source_label(source: &ModSource) -> String {
     match source {
-        ModSource::File => tr!("File"),
-        ModSource::Nexus { .. } => tr!("Nexus Mods"),
-        ModSource::Thunderstore { .. } => tr!("Thunderstore"),
+        ModSource::Extension { provider, .. } => provider.clone(),
+        ModSource::File => tr!("File").into(),
+        ModSource::Nexus { .. } => tr!("Nexus Mods").into(),
+        ModSource::Thunderstore { .. } => tr!("Thunderstore").into(),
     }
 }
 

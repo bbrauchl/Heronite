@@ -613,3 +613,31 @@ fn a_cover_on_an_origin_not_granted_or_with_a_missing_secret_sends_nothing() {
     assert!(server.seen().is_empty());
     assert!(names(&dir).is_empty());
 }
+
+#[test]
+fn mod_download_checks_size_digest_and_origin_and_removes_part() {
+    use std::sync::atomic::AtomicBool;
+    let server = Server::start(vec![("/mod", Answer::File(b"demo".to_vec()))]);
+    let rig = Rig::new(&[("store.test", &server)]);
+    let mut plan = ModDownload {
+        file_name: "mod.zip".into(),
+        url: "http://store.test/mod".into(),
+        auth: bearer(),
+        size: Some(4),
+        sha256: Some(sha(b"demo")),
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("mod.zip");
+    let get = |p: &ModDownload| download_mod(&rig.target(), p, &path, &AtomicBool::new(false), &mut |_| {});
+    get(&plan).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"demo");
+    plan.size = Some(3);
+    assert!(get(&plan).is_err());
+    plan.size = None;
+    plan.sha256 = Some(sha(b"tampered"));
+    assert_eq!(get(&plan), Err(DownloadError::Checksum));
+    assert!(!part_of(&path).exists());
+    plan.url = "https://unlisted.invalid/file".into();
+    assert!(matches!(get(&plan), Err(DownloadError::NotAllowed(_))));
+    assert_eq!(std::fs::read(&path).unwrap(), b"demo");
+}

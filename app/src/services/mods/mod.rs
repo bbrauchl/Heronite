@@ -10,6 +10,7 @@ mod load;
 mod loaders;
 mod probe;
 pub(crate) mod providers;
+pub(crate) mod sources;
 mod steam;
 mod updates;
 

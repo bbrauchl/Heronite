@@ -1,8 +1,35 @@
-# Proposal for a source provider API
+# Source providers
 
-**Draft for review.** Heronite currently handles Nexus Mods and Thunderstore
-natively. This proposal adds a contribution for finding, downloading and
-updating mods. It leaves both integrations in place during migration.
+## Try the example
+
+Run `heronite-rs --ext-dev crates/ext/tests/addons/source-catalog`
+with the extension host beside the desktop binary. Open **Game Settings
+→ Mods → Browse** and enter `Forest` in the extension search box.
+Select **Forest catalog**, choose Valley, then Forest and a file. This
+sample returns a browser handoff to `example.org` so you can test
+selection and cancellation without downloading a mod. Paste
+`forest://valley/snow` in the same box to try a direct link. Heronite
+asks before passing the link to the selected extension.
+
+To install your own archive, allow your server in `permissions.network`
+and replace the sample's browser response with a download plan.
+
+```js
+return {
+  download: {
+    url: "https://cdn.example.org/forest/winter-2.zip",
+    fileName: "winter-2.zip"
+  }
+}
+```
+
+The host streams up to 16 GiB per download. Provide `size` in bytes
+and `sha256` as 64 hex digits whenever available. For authentication use
+`auth: { secret: "token", scheme: "Bearer" }` with a stored secret.
+A browser handoff requires an approved HTTPS host. Use the regular
+`Check for updates` action under **Installed** to check saved artifacts.
+Remove a catalog binding under **Game** to choose a different game on
+the next search. Native Nexus Mods and Thunderstore remain available.
 
 A source identifies **which file the player wants**. Heronite downloads
 it and passes the staged input to a [mod provider](mod-providers.md).
@@ -55,7 +82,10 @@ their original references for updates.
 Call `onModSource(request, ctx)` with the same game descriptor as the
 mod provider. Every request includes `api`, `provider`, `game` and `op`.
 The table lists the additional fields. Only `resolve` is required. A
-source without search can accept an exact reference from a modpack.
+source without search accepts an exact reference in its Browse input,
+for example `{"gameId":"valley","itemId":"forest","artifactId":"snow-2"}`.
+A provider with `link` can also accept a pasted URI. Heronite leaves
+system-wide URL registration to the existing native integrations.
 
 | Operation | Additional input | Result |
 | --- | --- | --- |
@@ -65,6 +95,12 @@ source without search can accept an exact reference from a modpack.
 | `resolve` | `gameId, itemId, artifactId, ticket?` | `{ download: { url, fileName, size?, sha256?, auth? } }` or `{ browser: { url } }` |
 | `update` | `gameId, itemId, artifactId` | `{ candidates: [...] }` using the same file records as `files` |
 | `link` | `uri` from an approved handler | `{ gameId, itemId, artifactId, ticket? }` |
+
+A result page has at most 512 entries. IDs and names are nonempty strings
+up to 256 bytes. For dependency metadata, return the exact pinned artifact
+from `files`. The host checks for cycles and limits resolution to 64
+artifacts in the same game. The confirmation lists all new dependencies.
+Each is installed separately and remains installed if a later item fails.
 
 A searchable source declares `match`, `search` and `files` together.
 Cursors belong to one query. Dependencies are exact references within
@@ -130,11 +166,10 @@ export async function onModSource(r, ctx) {
   use the existing [extension download conventions](extensions.md) for
   `auth` (a secret reference, header and scheme). Accept only a basename.
   Enforce size limits and check any supplied byte count and SHA-256 digest.
-  Cache verified content by source identity and digest. Pass only the
+  Keep a separate downloaded archive for each install. Pass only the
   staged input to the installer.
-- A browser handoff needs a user action. Receiving an external link such
-  as `nxm://` requires separate, explicit scheme approval. Route it only
-  to the chosen source. Confirm the target game and file before resolving.
+- A browser handoff needs a user action. For a pasted link such
+  as `nxm://`, route it only to the source the user confirms. Confirm the target game and file before resolving.
   Keep the URI, tickets and signed download URLs out of logs and saved
   references. On expiry, resolve again or request a fresh handoff.
 - Support `{ error: { code, message, retryAfterSeconds? } }`. Distinguish
@@ -146,7 +181,7 @@ export async function onModSource(r, ctx) {
   approval, resolve the pinned replacement and run the saved mod provider
   again. Commit the new tree and reference together only if the installed
   revision still matches. Keep the working install on failure.
-- Map existing [native references](../../crates/mods/src/model.rs) only
-  when an equivalent source and exact artifact are known. A missing source
+- Existing [native references](../../crates/mods/src/model.rs) keep their
+  original handlers. A missing source
   disables online actions for that row. The installed layer stays usable
   by [deployment providers](deployment-providers.md) and native deployment.

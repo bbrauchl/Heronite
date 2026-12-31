@@ -1077,6 +1077,17 @@ pub struct ModProvider {
     pub markers: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceProvider {
+    pub api: u32,
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub products: Vec<String>,
+    pub operations: Vec<String>,
+}
+
 fn provider(api: u32, id: &str, label: &str, products: &[String]) -> Result<(), ExtError> {
     if api != 1 || products.len() > 256 {
         return Err(err("Unsupported provider API or too many games"));
@@ -1100,6 +1111,8 @@ pub struct Contributes {
     pub mod_providers: Vec<ModProvider>,
     #[serde(default)]
     pub commands: Vec<CommandContribution>,
+    #[serde(default)]
+    pub source_providers: Vec<SourceProvider>,
     #[serde(default)]
     pub sidebar: Vec<ActionItem>,
     #[serde(default)]
@@ -1527,6 +1540,22 @@ pub fn parse(text: &str) -> Result<Manifest, ExtError> {
     let permissions = permissions(&id, raw.permissions.unwrap_or_default())?;
     let data = check_data(raw.data)?;
     check_contributes(&id, &contributes, &data)?;
+    unique("source_providers", contributes.source_providers.iter().map(|p| p.id.as_str()))?;
+    if contributes.source_providers.len() > 32 {
+        return Err(err("Too many source providers"));
+    }
+    for p in &contributes.source_providers {
+        provider(p.api, &p.id, &p.label, &p.products)?;
+        unique("source operations", p.operations.iter().map(String::as_str))?;
+        let has = |op: &str| p.operations.iter().any(|s| s == op);
+        if !has("resolve")
+            || has("match") != has("search")
+            || has("search") != has("files")
+            || p.operations.iter().any(|op| !matches!(op.as_str(), "match" | "search" | "files" | "link" | "resolve" | "update"))
+        {
+            return Err(err("Invalid source operations. Require resolve and declare match, search and files together"));
+        }
+    }
     unique("mod_providers", contributes.mod_providers.iter().map(|p| p.id.as_str()))?;
     if contributes.mod_providers.len() > 32 {
         return Err(err("Too many mod providers"));

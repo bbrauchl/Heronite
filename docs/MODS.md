@@ -96,7 +96,7 @@ for restoration. It preserves the Linux setting when saving the list.
 ## Extension boundary
 
 Native installers and site integrations remain available. The
-[source provider proposal](extension/source-providers.md) covers finding
+[source provider API](extension/source-providers.md) covers finding
 a mod, downloading a specific file and checking it for updates. A local
 archive or folder skips this step.
 

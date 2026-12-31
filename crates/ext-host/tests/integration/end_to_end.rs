@@ -520,6 +520,28 @@ fn ureq_list_fetcher_refuses_non_https_and_credentials_and_budget_caps() {
 }
 
 #[test]
+fn catalog_tracks_updates_per_variant() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = SupervisorConfig::new(env!("CARGO_BIN_EXE_heronite-ext-host"));
+    cfg.sandboxed = false;
+    let manager =
+        ExtManager::with_secrets(dir.path().join("root"), cfg, Arc::new(MockLibraryHost::new()), Arc::new(MemorySecretBackend::new()));
+    manager.register_dev(std::path::Path::new("../ext/tests/addons/source-catalog")).unwrap();
+    assert_eq!(manager.source_providers()[0].1.id, "forest");
+    let call = |op: &str, file: &str| {
+        manager.invoke("source-catalog","onModSource",json!({"api":1,"provider":"forest","op":op,"query":"for","uri":"forest://valley/snow","gameId":"valley","itemId":"forest","artifactId":file}),InvokeOptions::command()).unwrap()
+    };
+    assert_eq!(call("match", "")["games"][0]["gameId"], "valley");
+    assert_eq!(call("search", "")["items"][0]["itemId"], "forest");
+    assert_eq!(call("files", "")["files"][1]["artifactId"], "rain-1");
+    assert_eq!(call("link", "")["artifactId"], "snow-2");
+    assert_eq!(call("update", "snow-1")["candidates"][0]["artifactId"], "snow-2");
+    assert_eq!(call("update", "rain-1")["candidates"], json!([]));
+    assert_eq!(call("resolve", "snow-2")["browser"]["url"], "https://example.org/");
+    assert_eq!(call("resolve", "other")["error"]["code"], "unavailable");
+}
+
+#[test]
 fn installer_uses_an_invocation_scoped_reader() {
     let dir = tempfile::tempdir().unwrap();
     let mut cfg = SupervisorConfig::new(env!("CARGO_BIN_EXE_heronite-ext-host"));

@@ -156,6 +156,12 @@ impl ModsPanel {
             .gap(px(4.))
             .child(caption(tr!("Where the game is on the mod sites")))
             .child(sites)
+            .children(v.g.list.catalogs.iter().map(|(key, id)| {
+                let provider = key.clone();
+                button_sm(format!("unbind-{key}"), ButtonKind::Glass, format!("{} · {key} · {id}", tr!("Remove"))).on_click(
+                    cx.listener(move |this, _, _, cx| this.service.update(cx, |s, cx| s.forget_catalog(&this.key, &provider, cx))),
+                )
+            }))
             .child(caption(tr!("Where mods go")))
             .child(place)
             .when(!installers.is_empty(), |d| {
