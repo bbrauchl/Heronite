@@ -129,7 +129,13 @@ impl ModsService {
     }
 
     /// Applies `change` to the loaded game's list at once.
-    fn edit_list(&mut self, game_key: &str, check: bool, change: impl FnOnce(&mut ModList) -> bool, cx: &mut Context<Self>) -> bool {
+    pub(super) fn edit_list(
+        &mut self,
+        game_key: &str,
+        check: bool,
+        change: impl FnOnce(&mut ModList) -> bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let (Some(shared), Some(game)) = (self.shared.get(game_key).cloned(), self.games.get_mut(game_key)) else {
             log::warn!("mods: a change to {game_key}, whose list is not loaded");
             return false;

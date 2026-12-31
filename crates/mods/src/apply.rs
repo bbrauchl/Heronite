@@ -57,7 +57,9 @@ pub struct Applied {
     // leave the game folder.
     _plugins: Option<PluginsGuard>,
     _ini: Option<IniGuard>,
+    // Keep the projected lower directories until the native backend releases them.
     deployment: Option<Deployment>,
+    _projection: Option<crate::deployment_plan::Projection>,
 }
 
 impl Applied {
@@ -69,6 +71,15 @@ impl Applied {
 /// `Ok(None)`: the game has no mods to apply (no `mods.json`, "Play with
 /// mods" off, or nothing enabled).
 pub fn apply(req: &ApplyRequest, progress: &mut dyn FnMut(Progress), cancel: &AtomicBool) -> Result<Option<Applied>, String> {
+    apply_with(req, progress, cancel, |_| Err("Selected deployment providers require the desktop extension host".into()))
+}
+
+pub fn apply_with(
+    req: &ApplyRequest,
+    progress: &mut dyn FnMut(Progress),
+    cancel: &AtomicBool,
+    plan: impl FnOnce(&crate::ModList) -> Result<crate::deployment_plan::Plan, String>,
+) -> Result<Option<Applied>, String> {
     let dirs = req.root.game(req.game_key);
     if !dirs.list_file().is_file() {
         return Ok(None);
@@ -115,6 +126,18 @@ pub fn apply(req: &ApplyRequest, progress: &mut dyn FnMut(Progress), cancel: &At
     };
     #[cfg(windows)]
     let _ = (progress, cancel);
+    let count = layers.len();
+    let projection = if list.deployments.is_empty() {
+        None
+    } else {
+        let proposed = plan(&list).map_err(failed)?;
+        if store::load(&dirs) != list {
+            return Err(failed("Mod list changed during deployment".into()));
+        }
+        let projection = proposed.stage(&dirs, req.game_dir).map_err(failed)?;
+        layers = projection.layers.clone();
+        Some(projection)
+    };
     // Before mounting: the game's own folders, not the mods'.
     let exe_dirs = crate::install::exe_dirs(req.game_dir);
 
@@ -158,7 +181,7 @@ pub fn apply(req: &ApplyRequest, progress: &mut dyn FnMut(Progress), cancel: &At
     };
     #[cfg(windows)]
     let (deployment, how) = deploy_files(&dirs, req.game_dir, &layers).map_err(failed)?;
-    let mut summary = format!("Mods: {} of {} enabled, {how}{summary}", layers.len(), list.mods.len());
+    let mut summary = format!("Mods: {} of {} enabled, {how}{summary}", count, list.mods.len());
 
     // Looked at again now, not only at install: mods installed before a DLL
     // was known as a proxy get their override too.
@@ -170,7 +193,7 @@ pub fn apply(req: &ApplyRequest, progress: &mut dyn FnMut(Progress), cancel: &At
         let label = if env.is_empty() { "proxy DLLs (loaded from the game folder)" } else { "DLL overrides" };
         summary.push_str(&format!("; {label}: {}", dlls.join(", ")));
     }
-    Ok(Some(Applied { env, summary, _plugins: guard, _ini: ini, deployment: Some(deployment) }))
+    Ok(Some(Applied { env, summary, _plugins: guard, _ini: ini, deployment: Some(deployment), _projection: projection }))
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]

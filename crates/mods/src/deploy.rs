@@ -340,6 +340,7 @@ fn discard_recovered_layers(root: &ModsRoot, game: &Path) {
         let layers = entry.path().join(".layers");
         if fs::read_link(layers.join("game")).is_ok_and(|target| target == game) {
             discard_layers(&layers);
+            discard_layers(&entry.path().join(".provider-view"));
         }
     }
 }

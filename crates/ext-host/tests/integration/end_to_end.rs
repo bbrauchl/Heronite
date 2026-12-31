@@ -550,3 +550,30 @@ fn installer_uses_an_invocation_scoped_reader() {
     let plan = manager.invoke(id, handler, req, InvokeOptions::command()).unwrap();
     assert_eq!(plan["layer"]["files"][1]["to"], "Data/ground.dds");
 }
+
+#[test]
+fn two_deployment_handlers_share_a_mod() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = SupervisorConfig::new(env!("CARGO_BIN_EXE_heronite-ext-host"));
+    cfg.sandboxed = false;
+    let manager =
+        ExtManager::with_secrets(dir.path().join("root"), cfg, Arc::new(MockLibraryHost::new()), Arc::new(MemorySecretBackend::new()));
+    manager.register_dev(std::path::Path::new("../ext/tests/addons/pak-order")).unwrap();
+    assert_eq!(manager.deployment_providers().len(), 2);
+    let invoke = |provider: &str, path: &str| {
+        manager
+            .invoke_provider(
+                "pak-order",
+                "onModDeployment",
+                json!({"api":1,"provider":provider,"reserved":["Content/Paks/0000-Base.pak"],"mods":[{"id":"storm","files":[path]}]}),
+                Arc::new(|op, args| {
+                    assert_eq!(op, "deployment.readText");
+                    assert_eq!(args["path"], "UE4SS/Mods/mods.txt");
+                    Ok(json!("Base : 1"))
+                }),
+            )
+            .unwrap()
+    };
+    assert_eq!(invoke("pak-order", "Paks/Clouds.pak")["mappings"][0]["to"], "Content/Paks/0001-Clouds.pak");
+    assert_eq!(invoke("ue4ss", "UE4SS/Mods/Weather/Scripts/main.lua")["generated"][0]["content"], "Base : 1\nWeather : 1\n");
+}

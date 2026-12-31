@@ -30,7 +30,12 @@ pub fn release(root: &ModsRoot, dir: &Path) -> bool {
     #[cfg(windows)]
     {
         match windows::journal_for(root, dir) {
-            Some(dirs) => crate::journal_deploy::restore(&dirs).map_err(|e| log::warn!("mods: {e}")).is_ok(),
+            Some(dirs) => crate::journal_deploy::restore(&dirs)
+                .map(|_| {
+                    let _ = crate::fsutil::remove_any(&dirs.root().join(".provider-view"));
+                })
+                .map_err(|e| log::warn!("mods: {e}"))
+                .is_ok(),
             None => true,
         }
     }
@@ -82,6 +87,8 @@ mod windows {
             }
             if let Err(e) = restore(&dirs) {
                 log::warn!("mods: the mods a crash left in {} could not be taken out: {e}", game.display());
+            } else {
+                let _ = crate::fsutil::remove_any(&dirs.root().join(".provider-view"));
             }
         }
     }

@@ -1,0 +1,24 @@
+api = 1
+id = "pak-order"
+name = "PAK order and loader configuration"
+version = "1.0.0"
+author = "Heronite"
+license = "GPL-3.0-only"
+description = "Two independently selectable deployment providers for a test game."
+main = "main.js"
+
+[[contributes.deployment_providers]]
+api = 1
+id = "pak-order"
+label = "Game PAK order"
+products = ["steam:12345"]
+inputs = ["Paks/*.pak"]
+map_to = ["Content/Paks/*.pak"]
+
+[[contributes.deployment_providers]]
+api = 1
+id = "ue4ss"
+label = "UE4SS mod list"
+products = ["steam:12345"]
+inputs = ["UE4SS/Mods/*/Scripts/main.lua"]
+generates = ["UE4SS/Mods/mods.txt"]

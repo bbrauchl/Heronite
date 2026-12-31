@@ -9,7 +9,22 @@ fn edit(base: &str, from: &str, to: &str) -> Manifest {
 
 #[test]
 fn every_operation_the_broker_answers_is_importable_with_the_right_permissions() {
-    let all = ["library", "http", "files", "store", "launch", "auth", "secrets", "images", "layout", "system", "downloads", "ext", "mods"];
+    let all = [
+        "library",
+        "http",
+        "files",
+        "store",
+        "launch",
+        "auth",
+        "secrets",
+        "images",
+        "layout",
+        "system",
+        "downloads",
+        "ext",
+        "mods",
+        "deployment",
+    ];
     let mut granted: Vec<String> =
         ["settings", "storage", "data", "ui", "log", "ids", "text", "app", "notify", "assets"].iter().map(|m| (*m).to_owned()).collect();
     granted.extend(all.iter().map(|m| (*m).to_owned()));

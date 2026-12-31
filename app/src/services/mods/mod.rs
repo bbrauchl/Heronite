@@ -1,4 +1,5 @@
 mod account;
+pub(crate) mod deployers;
 mod edit;
 mod facts;
 mod handlers;

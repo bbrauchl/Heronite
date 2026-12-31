@@ -116,7 +116,7 @@ A first-party folder and archive provider would exercise the smallest
 possible plan. A configurable provider such as Fluffy would test that the
 same boundary can support choices without changing the host's load order.
 
-The [deployment provider proposal](extension/deployment-providers.md)
+The [deployment provider API](extension/deployment-providers.md)
 covers decisions that depend on the enabled order, such as numbering PAK
 files or generating a shared loader configuration. A single extension
 can offer any combination of these contributions. Heronite combines the

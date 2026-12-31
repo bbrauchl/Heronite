@@ -100,7 +100,9 @@ fn apply_to(paths: &DataPaths, game_key: &str, status: &mut dyn FnMut(&str)) -> 
             status(tr!("Downloading fuse-overlayfs…"));
         }
     };
-    let applied = apply::apply(&request, &mut progress, &AtomicBool::new(false))?;
+    let applied = apply::apply_with(&request, &mut progress, &AtomicBool::new(false), |list| {
+        super::deployers::plan(&dirs, &game_dir, list, &game, found.native)
+    })?;
     Ok(applied.map(|applied| AppliedMods { env: applied.env.clone(), summary: applied.summary.clone(), guard: Box::new(applied) }))
 }
 
