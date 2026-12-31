@@ -9,6 +9,17 @@ A package switch affects every menu using that archive.
 Disabling a package locks its options in place and preserves their selections
 and Fluffy menu order. Hover over a locked option to see which package to enable.
 
+Search **Installed** by mod, package, archive, author or option name. Combine
+search with **Enabled**, **Disabled** or **Conflicts**. The first two follow
+the mod's switch. Conflicts includes saved Overwrite changes. Filtering
+deselects hidden rows and leaves the game's load order unchanged.
+
+In **Installed** and **Load Order**, Ctrl-click to select several rows or
+Shift-click to select a range. Enable, Disable and Delete appear on the
+right for multiple selections. Delete lists the packages for confirmation.
+Removing a package removes all of its layers, including unselected layers and
+options it supplies to other mods. Disable individual layers to keep their files.
+
 ## Loadouts
 
 Saving a loadout captures package switches, option choices, paused mods and
@@ -42,6 +53,60 @@ and loader files. A destination such as `mods/tools` becomes parent directories
 in the layer, so `example.bin` appears as `mods/tools/example.bin` under the game.
 There is one overlay at the game root. An authored Fluffy layout supplies its
 own paths.
+
+## Load Order
+
+New Fluffy imports default to **Individual layers**. Open **Load Order**,
+expand a mod and drag any layer between other mods. For example, you can
+place another mod between a base layer and its compatibility patch. Drag a
+header to move its consecutive layers together. **Shift-drag** a handle to
+move all layers of the selected mods together, even if they are split across
+the list. This includes hidden and disabled layers and keeps their relative
+order. Use **Ctrl+Z** to restore the split.
+
+To change an existing mod, open **Installed → Configure → Layer order**.
+Imports saved as **Flattened** retain that setting until you change it or
+reinstall with a new provider default. **Flattened** gathers a mod at its
+first layer's position and combines active files in provider order. Later
+files win. Game-specific filenames are assigned first, so two numbered PAKs
+can both survive. Save a loadout before flattening to preserve a custom
+split. Switching back to **Individual layers** makes the slots movable again.
+
+Load Order and Configure keep a fixed height and scroll as you expand rows.
+The list runs from lowest to highest priority. Later files win. Expand a grouped mod
+to see its packages and individual layers. Redundant levels are skipped.
+Each group represents a contiguous run. In `AAA BBB C B`, dragging the first
+B group moves only those three slots. The final B stays independent.
+
+Selecting a group highlights its visible descendants. Expanding a group
+keeps the current selection. Mod and package switches work just as they do
+in Installed and Configure. Switching a mod or package affects every run
+of that mod or package, even when other mods separate its layers.
+
+Each layer has a switch. Inactive layers have dimmed names. A locked
+switch preserves its choice while its package or group is disabled.
+Load Order has its own search. Matching branches expand as you type.
+Clearing the search restores the previous expansion state. **Active only**
+is the default. Choose **All** to see every layer, **Disabled** to find
+inactive layers, or **Conflicts only** to see competing entries. Selecting
+a conflict clears the Load Order search to reveal the pair. Groups are
+formed before filtering.
+A group handle moves its entire run, including hidden members. The count
+shows visible and total layers when they differ. Dragging individual rows
+preserves the relative order of unselected slots. Ctrl-click and Shift-click
+select multiple rows.
+
+In Load Order, press **Ctrl+Z** to undo a move or **Ctrl+Y** to redo
+it. Heronite tracks the last 50 manual moves while the Mods panel is open.
+Each step restores the complete order, including hidden layers. Moving
+something after undo discards the remaining redo steps. Changing the visible
+filters preserves history. Installing or removing layers, or applying a
+loadout with a different order, starts a fresh history.
+
+With individual layers, surviving layer IDs retain their slots across updates. New options follow
+the last surviving slot of their package. New packages follow the last run
+of their logical mod. Unrelated downloads append. Disabled slots participate
+in these decisions.
 
 ## Packages and layers
 
