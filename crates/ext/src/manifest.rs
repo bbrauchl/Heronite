@@ -1092,10 +1092,28 @@ fn provider(api: u32, id: &str, label: &str, products: &[String]) -> Result<(), 
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeploymentProvider {
+    pub api: u32,
+    pub id: String,
+    pub label: String,
+    pub products: Vec<String>,
+    pub inputs: Vec<String>,
+    #[serde(default)]
+    pub map_to: Vec<String>,
+    #[serde(default)]
+    pub generates: Vec<String>,
+    #[serde(default)]
+    pub inspect: Vec<String>,
+}
+
 /// `[contributes]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Contributes {
+    #[serde(default)]
+    pub deployment_providers: Vec<DeploymentProvider>,
     #[serde(default)]
     pub mod_providers: Vec<ModProvider>,
     #[serde(default)]
@@ -1540,6 +1558,33 @@ pub fn parse(text: &str) -> Result<Manifest, ExtError> {
             if path.len() > 512 || path.contains(['\\', ':']) || path.split('/').any(|s| matches!(s, "" | "." | "..")) {
                 return Err(err("Invalid mod marker"));
             }
+        }
+    }
+    unique("deployment_providers", contributes.deployment_providers.iter().map(|p| p.id.as_str()))?;
+    if contributes.deployment_providers.len() > 32 {
+        return Err(err("Too many deployment providers"));
+    }
+    for p in &contributes.deployment_providers {
+        provider(p.api, &p.id, &p.label, &p.products)?;
+        if p.products.is_empty() || p.inputs.is_empty() || (p.map_to.is_empty() && p.generates.is_empty()) {
+            return Err(err("Deployment requires products, inputs and outputs"));
+        }
+        for paths in [&p.inputs, &p.map_to, &p.generates, &p.inspect] {
+            if paths.len() > 64 {
+                return Err(err("Too many deployment paths"));
+            }
+            for path in paths {
+                if path.len() > 512
+                    || path.contains(['\\', ':', '?'])
+                    || path.chars().any(char::is_control)
+                    || path.split('/').any(|c| matches!(c, "" | "." | "..") || c.matches('*').count() > 1)
+                {
+                    return Err(err("Invalid deployment pattern"));
+                }
+            }
+        }
+        if p.generates.iter().chain(&p.inspect).any(|s| s.contains('*')) {
+            return Err(err("Expected exact configuration paths"));
         }
     }
     check_keybindings(&mut contributes)?;

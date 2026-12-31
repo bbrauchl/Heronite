@@ -76,6 +76,32 @@ impl ModsPanel {
                 ),
             );
         }
+        let mut deployers = vec![];
+        let mut selected = v.g.list.deployments.clone();
+        for (key, scope) in crate::services::mods::deployers::available(&self.game) {
+            let enabled = selected.remove(&key).is_some();
+            let text = format!("{} · {key}", if enabled { tr!("Disable") } else { tr!("Enable") });
+            deployers.push(panel().gap(px(4.)).child(note(scope.clone().into())).child(
+                button_sm(format!("mods-deploy-{key}"), ButtonKind::Glass, text).on_click(cx.listener(move |this, _, _, cx| {
+                    this.service.update(cx, |s, cx| s.toggle_deployer(&this.key, key.clone(), scope.clone(), cx))
+                })),
+            ));
+        }
+        for (key, _) in selected {
+            deployers.push(panel().child(
+                button_sm(format!("mods-missing-{key}"), ButtonKind::Glass, format!("{} · {key}", tr!("Disable"))).on_click(cx.listener(
+                    move |this, _, _, cx| this.service.update(cx, |s, cx| s.toggle_deployer(&this.key, key.clone(), String::new(), cx)),
+                )),
+            ));
+        }
+        if !v.g.list.deployments.is_empty() && !self.running {
+            deployers.push(
+                panel().child(
+                    button_sm("mods-plan", ButtonKind::Glass, tr!("Preview deployment"))
+                        .on_click(cx.listener(|this, _, _, cx| this.service.update(cx, |s, cx| s.preview_deployment(&this.key, cx)))),
+                ),
+            );
+        }
         let dir = self.store_dir(cx);
         let open_dir = dir.clone();
         let storage = panel().gap(px(10.)).child(
@@ -161,6 +187,7 @@ impl ModsPanel {
             .when(!installers.is_empty(), |d| {
                 d.child(caption(tr!("Allow extensions to read mod inputs for this game"))).children(installers)
             })
+            .when(!deployers.is_empty(), |d| d.child(caption(tr!("Deployment providers"))).children(deployers))
             .child(caption(tr!("Storage")))
             .child(storage)
             .child(caption(tr!("Start over")))

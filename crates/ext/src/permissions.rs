@@ -696,6 +696,9 @@ pub fn permissions_digest(m: &Manifest) -> String {
 pub fn granted_modules(m: &Manifest) -> Vec<String> {
     let p = &m.permissions;
     let mut out: Vec<&str> = vec!["settings", "storage", "data", "ui", "log", "ids", "text", "app", "notify", "assets"];
+    if !m.contributes.deployment_providers.is_empty() {
+        out.push("deployment");
+    }
     if !m.contributes.mod_providers.is_empty() {
         out.push("mods");
     }

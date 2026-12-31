@@ -400,6 +400,14 @@ impl ExtManager {
         self.dev.write().remove(ext_id);
     }
 
+    pub fn deployment_providers(&self) -> Vec<(String, crate::manifest::DeploymentProvider)> {
+        self.manifests
+            .read()
+            .iter()
+            .flat_map(|(id, m)| m.contributes.deployment_providers.iter().cloned().map(|p| (id.clone(), p)))
+            .collect()
+    }
+
     /// Only registered (enabled) contributions participate in game settings.
     pub fn mod_providers(&self) -> Vec<(String, crate::manifest::ModProvider)> {
         self.manifests.read().iter().flat_map(|(id, m)| m.contributes.mod_providers.iter().cloned().map(|p| (id.clone(), p))).collect()

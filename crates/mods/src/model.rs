@@ -41,6 +41,8 @@ pub struct ModList {
     pub title: String,
     /// "Play with mods": false = the game starts vanilla, mods stay installed.
     pub active: bool,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub deployments: std::collections::BTreeMap<String, String>,
     pub deployment_backend: DeploymentBackend,
     /// Load order: later entries win a file over earlier ones.
     pub mods: Vec<ModEntry>,

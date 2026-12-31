@@ -1735,7 +1735,7 @@ impl HostBroker for RuntimeBroker {
             return Err(format!("extension \"{ext_id}\" is not registered with RuntimeBroker"));
         };
         let call = self.call_ctx(ext_id, invocation);
-        if matches!(op, "mods.list" | "mods.readText") {
+        if matches!(op, "mods.list" | "mods.readText" | "deployment.readText") {
             let read = self.provider_reads.lock().get(&(ext_id.to_owned(), invocation)).cloned().ok_or("Provider input expired")?;
             return read(op, args);
         }

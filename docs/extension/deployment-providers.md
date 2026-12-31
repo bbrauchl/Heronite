@@ -1,7 +1,19 @@
-# Proposal for a deployment provider API
+# Deployment providers
 
-**Draft for review.** The contribution, handler and host call below are
-proposed. Current Heronite builds do not support them.
+## Try the two-provider example
+
+Run `heronite-rs --ext-dev crates/ext/tests/addons/pak-order` with the
+extension host beside the desktop binary. Set both product lists in the
+example manifest to the ID of a disposable test game. Install two folders
+with files such as `Paks/A.pak`, `Paks/B.pak` and
+`UE4SS/Mods/Weather/Scripts/main.lua`.
+
+In **Game Settings → Mods → Game**, review and enable each contribution.
+**Preview deployment** shows mappings and generated paths without touching
+the game. Move a mod, then preview again to see its new PAK number. Launch
+with mods to apply the plan until the game exits. Disable a contribution
+here before uninstalling its extension. The example illustrates a simple
+text list and assumes the loader is already installed.
 
 A [mod provider](mod-providers.md) decides which files belong to **one mod**.
 A deployment provider decides how **a game sees the enabled mods together**.
@@ -174,7 +186,7 @@ and case rules used for conflict detection.
    existing file before proposing a replacement and preserve unrelated
    entries. Fail if the format is unsupported. Reject generation over an
    Overwrite file or a path another provider is moving away.
-4. On disagreement, show the path and both owners in the conflict preview.
+4. On a duplicate claim, show the path and both owners in the deployment preview.
    For example, if two extensions generate `UE4SS/Mods/mods.txt`, the player
    can disable one contribution for that game and retry. Reordering mods
    cannot settle ownership of a shared file.
@@ -182,10 +194,7 @@ and case rules used for conflict detection.
 ## Preview, launch and recovery
 
 Preview works even with **Play with mods** off. A vanilla launch skips
-providers. Use the same validated plan for a modded launch. Invalidate
-it after changes to the enabled order, layer contents, provider versions
-or settings, reserved names or inspected files. Recheck the snapshot before
-applying it. A stale plan, missing selected provider, timeout or invalid
+providers. Recompute the plan at launch with the same validation as preview. The host checks the saved mod list, path inventory, file sizes and modification times before staging. A stale plan, missing selected provider, timeout or invalid
 reply blocks that modded launch with a reason. Never apply a partial plan.
 Games without deployment providers retain their usual deployment path.
 

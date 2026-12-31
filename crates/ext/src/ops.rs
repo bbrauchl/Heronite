@@ -4,6 +4,7 @@
 
 /// Every operation the broker answers.
 pub const OPS: &[&str] = &[
+    "deployment.readText",
     "mods.readText",
     "mods.list",
     "http.get",

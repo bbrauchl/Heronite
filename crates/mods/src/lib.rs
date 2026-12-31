@@ -7,6 +7,7 @@ pub mod conflicts;
 #[cfg(not(windows))]
 pub mod deploy;
 pub mod deployment;
+pub mod deployment_plan;
 pub mod download;
 mod file_swap;
 pub mod fomod;
