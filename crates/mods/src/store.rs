@@ -1,6 +1,7 @@
 //! `mods.json`: reading and writing the list, and the edits that touch a
 //! mod's folder (remove, forget a whole game).
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -92,6 +93,53 @@ pub fn unique_id(list: &ModList, base: &str) -> String {
         return slug;
     }
     (2..).map(|n| format!("{slug}-{n}")).find(|id| list.get(id).is_none()).unwrap_or(slug)
+}
+
+/// A batch changes the list once, even when the selection has mixed states.
+pub fn set_mods_enabled(list: &mut ModList, ids: &HashSet<String>, enabled: bool) -> bool {
+    let mut changed = false;
+    for m in &mut list.mods {
+        if m.enabled != enabled && ids.contains(&m.id) {
+            m.enabled = enabled;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Apply a drag preview to the slots shown by the search. Leave every other
+/// entry in place. Reject a stale preview if a visible mod moved or vanished.
+pub fn reorder_visible(list: &mut ModList, visible: &[String], order: &[usize]) -> bool {
+    if visible.len() != order.len() || order.iter().copied().eq(0..order.len()) {
+        return false;
+    }
+    let mut slots = Vec::with_capacity(visible.len());
+    for (i, m) in list.mods.iter().enumerate() {
+        if visible.get(slots.len()) == Some(&m.id) {
+            slots.push(i);
+        }
+    }
+    if slots.len() != visible.len() {
+        return false;
+    }
+
+    // Invert the preview (new position -> old position) before swapping
+    // entries in place. Every source must occur exactly once.
+    let mut destinations = vec![usize::MAX; order.len()];
+    for (to, &from) in order.iter().enumerate() {
+        if from >= order.len() || destinations[from] != usize::MAX {
+            return false;
+        }
+        destinations[from] = to;
+    }
+    for i in 0..slots.len() {
+        while destinations[i] != i {
+            let j = destinations[i];
+            list.mods.swap(slots[i], slots[j]);
+            destinations.swap(i, j);
+        }
+    }
+    true
 }
 
 /// Puts the mod at `to_index` of the load order (clamped to the end).
@@ -202,6 +250,32 @@ mod tests {
         let kept: Vec<_> =
             fs::read_dir(dirs.root()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains("corrupt-")).collect();
         assert_eq!(kept.len(), 1);
+    }
+
+    #[test]
+    fn bulk_switches_preserve_order_and_skip_unchanged_mods() {
+        let mut list = ModList::new("g", "G");
+        list.mods = vec![entry("a"), entry("b"), entry("c")];
+        list.mods[0].enabled = false;
+        let ids = HashSet::from(["a".into(), "c".into(), "gone".into()]);
+        assert!(set_mods_enabled(&mut list, &ids, false));
+        assert!(!set_mods_enabled(&mut list, &ids, false));
+        assert_eq!(list.enabled().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["b"]);
+        assert!(set_mods_enabled(&mut list, &ids, true));
+        assert_eq!(list.enabled().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn filtered_move_keeps_hidden_slots_and_rejects_stale_or_invalid_previews() {
+        let mut list = ModList::new("g", "G");
+        list.mods = ["a", "hidden", "b", "c", "d"].map(entry).into();
+        let visible = ["a", "b", "c", "d"].map(String::from);
+        for invalid in [[0, 1, 2, 3], [1, 2, 3, 1], [1, 2, 3, 4]] {
+            assert!(!reorder_visible(&mut list, &visible, &invalid));
+        }
+        assert!(reorder_visible(&mut list, &visible, &[1, 3, 0, 2]));
+        assert!(!reorder_visible(&mut list, &visible, &[3, 2, 1, 0]));
+        assert_eq!(list.mods.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["b", "hidden", "d", "a", "c"]);
     }
 
     #[test]

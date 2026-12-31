@@ -12,6 +12,13 @@ open the same panel. Players enable and move whole mods. Later mods win
 when two mods supply the same file. Turning off **Play with mods** skips
 deployment and keeps the list available to edit.
 
+Search the installed list by name, author or archive filename. Ctrl-click
+to toggle individual rows or Shift-click to select a range. Drag a selected
+handle to move the selection together, or use **Enable** and **Disable** to
+change all selected mods. A row's switch affects just that mod. Filtering
+drops hidden rows from the selection and keeps their positions fixed when
+you reorder the results.
+
 This covers files under the game directory. Some games also need a launcher,
 a plugin list or an external tool. A file conflict check cannot determine
 whether two scripts work together or which plugins the game should load first.

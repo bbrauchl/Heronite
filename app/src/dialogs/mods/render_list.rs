@@ -2,23 +2,36 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use heronite_i18n::{tr, trn};
 
+use heronite_mods::ModEntry;
+
 use super::browse::Source;
 use super::{format, Confirm, ModsPanel, Tab, View};
 use crate::icons::Icon;
 use crate::theme;
-use crate::ui::controls::{button, button_sm, caption, card_box, ButtonKind};
+use crate::ui::controls::{button, button_sm, caption, card_box, icon_button, ButtonKind};
 use crate::ui::fields;
 use crate::ui::heading::empty_state;
 use crate::ui::icon;
 
+fn matches_search(entry: &ModEntry, terms: &[&str]) -> bool {
+    if terms.is_empty() {
+        return true;
+    }
+    let name = entry.name.to_lowercase();
+    let author = entry.author.as_deref().unwrap_or_default().to_lowercase();
+    let archive = entry.archive.as_deref().unwrap_or_default().to_lowercase();
+    terms.iter().all(|term| name.contains(term) || author.contains(term) || archive.contains(term))
+}
+
 impl ModsPanel {
-    pub(super) fn render_installed(&mut self, v: &View, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_installed(&mut self, v: &View, scroll: ScrollHandle, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let mut col = div().flex().flex_col().gap(px(12.));
         for n in self.notices(v, cx) {
             col = col.child(n);
         }
         col = col.children(self.jobs_card(v, cx));
         if v.g.list.mods.is_empty() {
+            self.reorder = Default::default();
             return if v.jobs.is_empty() { col.child(self.empty_state(v, cx)) } else { col.child(self.overwrite_card(v, window, cx)) };
         }
         let hint = tr!("A mod lower in the list wins a file when two have it");
@@ -31,22 +44,74 @@ impl ModsPanel {
                 .child(caption(tr!("Load order")).m_0().mt(px(4.)))
                 .child(div().min_w_0().truncate().text_size(px(12.)).text_color(theme::text_dim()).child(hint)),
         );
-        col = col.child(self.mod_list(v, window, cx));
+        let query = self.search.read(cx).value().to_lowercase();
+        let terms: Vec<_> = query.split_whitespace().collect();
+        let rows: Vec<_> = v.g.list.mods.iter().filter(|m| matches_search(m, &terms)).collect();
+        let view = self.order_view(rows.iter().map(|m| m.id.clone()).collect(), scroll);
+        col = col.child(self.list_tools(cx));
+        if rows.is_empty() {
+            col = col.child(card_box().p(px(16.)).items_center().text_sm().text_color(theme::text_muted()).child(tr!("No matches")));
+        } else {
+            let needed = super::render_row::needed_by(&v.g);
+            let mut card = card_box().px(px(6.)).py(px(4.));
+            for (position, &index) in view.order.iter().enumerate() {
+                let m = rows[index];
+                let by = needed.get(&m.id).map(Vec::as_slice).unwrap_or(&[]);
+                let row = self.mod_row(v, index, view.rows.clone(), m, by, cx);
+                card = card.child(self.order_row(&view, index, position, row));
+            }
+            col = col.child(self.order_drop_area(card, cx));
+        }
         col.child(self.overwrite_card(v, window, cx))
     }
 
-    fn mod_list(&mut self, v: &View, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let needed = super::render_row::needed_by(&v.g);
-        let mut card = card_box().px(px(6.)).py(px(4.));
-        let n = v.g.list.mods.len();
-        for (i, m) in v.g.list.mods.iter().enumerate() {
-            if i > 0 {
-                card = card.child(div().h(px(1.)).mx(px(8.)).bg(theme::row_separator()));
+    fn list_tools(&self, cx: &mut Context<Self>) -> Div {
+        let search = if self.search.read(cx).value().is_empty() {
+            fields::search_box(&self.search)
+        } else {
+            let clear = icon_button("mods-clear-search", Icon::Close, 14., true).tooltip(crate::ui::tooltip(tr!("Clear"))).on_click(
+                cx.listener(|this, _, window, cx| {
+                    this.search.update(cx, |input, cx| {
+                        input.set_value("", window, cx);
+                        input.focus(window, cx);
+                    });
+                    cx.notify();
+                }),
+            );
+            fields::search_box_with(&self.search, clear.into_any_element())
+        };
+        let mut bar = div().flex().items_center().flex_wrap().gap(px(8.)).child(search);
+        let count = self.reorder.selection.ids.len();
+        if count > 1 {
+            let mut actions =
+                div().flex().items_center().gap(px(5.)).child(div().text_sm().text_color(theme::text_muted()).child(format!("×{count}")));
+            for (on, label) in [(true, tr!("Enable")), (false, tr!("Disable"))] {
+                actions = actions.child(button_sm(format!("mods-bulk-{on}"), ButtonKind::Glass, label).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.service.update(cx, |s, cx| s.set_mods_enabled(&this.key, &this.reorder.selection.ids, on, cx));
+                    },
+                )));
             }
-            let by = needed.get(&m.id).map(Vec::as_slice).unwrap_or(&[]);
-            card = card.child(self.mod_row(v, i, n, m, by, window, cx));
+            bar = bar.child(actions.child(
+                icon_button("mods-clear-selection", Icon::Close, 14., true).tooltip(crate::ui::tooltip(tr!("Clear selection"))).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.reorder.selection.clear();
+                        cx.notify();
+                    }),
+                ),
+            ));
+        } else {
+            bar = bar.child(
+                div()
+                    .flex_1()
+                    .min_w(px(180.))
+                    .text_right()
+                    .text_size(px(12.))
+                    .text_color(theme::text_dim())
+                    .child(tr!("Ctrl-click to select several rows. Shift-click to select a range.")),
+            );
         }
-        card
+        bar
     }
 
     fn empty_state(&mut self, v: &View, cx: &mut Context<Self>) -> Div {
@@ -228,5 +293,23 @@ impl ModsPanel {
                         cx.listener(move |this, _, _, cx| this.open_dir(mods_dir.clone(), cx)),
                     )),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{matches_search, ModEntry};
+
+    #[test]
+    fn search_combines_terms_across_name_author_and_archive() {
+        let entry = ModEntry {
+            name: "Forest textures".into(),
+            author: Some("Zoë".into()),
+            archive: Some("Spring.zip".into()),
+            ..Default::default()
+        };
+        assert!(matches_search(&entry, &[]));
+        assert!(matches_search(&entry, &["spring", "zoë", "forest"]));
+        assert!(!matches_search(&entry, &["forest", "snow"]));
     }
 }

@@ -17,30 +17,6 @@ use crate::ui::controls::{button_sm, toggle, ButtonKind};
 use crate::ui::fields;
 use crate::ui::icon;
 
-#[derive(Clone)]
-struct DragMod {
-    id: String,
-    name: SharedString,
-    from: usize,
-}
-
-struct DragChip(SharedString);
-
-impl Render for DragChip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        crate::ui::glass::glass_menu_surface(theme::R_ITEM)
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .px(px(12.))
-            .py(px(8.))
-            .text_size(px(13.5))
-            .text_color(theme::text_primary())
-            .child(icon(Icon::DragIndicator, px(16.), theme::text_dim()))
-            .child(self.0.clone())
-    }
-}
-
 /// For each mod, the names of the mods that list it as a dependency
 /// (Thunderstore: `Namespace-Name`).
 pub(super) fn needed_by(g: &GameMods) -> HashMap<String, Vec<String>> {
@@ -64,33 +40,18 @@ impl ModsPanel {
         &mut self,
         v: &View,
         index: usize,
-        count: usize,
+        rows: std::rc::Rc<[String]>,
         m: &ModEntry,
         needed: &[String],
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let _ = (window, count);
         let id = m.id.clone();
         let conflicts = v.g.conflicts.as_ref().and_then(|c| c.per_mod.get(&m.id)).filter(|_| m.enabled);
         let expanded = self.expanded.contains(&id);
         let name: SharedString = m.name.clone().into();
         let enabled = m.enabled;
 
-        let mut row = div()
-            .id(SharedString::from(format!("mods-row-{id}")))
-            .flex()
-            .flex_col()
-            .rounded(px(theme::R_ITEM))
-            .drag_over::<DragMod>(move |s, d, _, _| {
-                // The mod lands where this row is: above it coming from below, below it coming from above.
-                if d.from > index {
-                    s.border_t_2().border_color(theme::accent())
-                } else {
-                    s.border_b_2().border_color(theme::accent())
-                }
-            })
-            .on_drop::<DragMod>(cx.listener(move |this, d: &DragMod, _, cx| this.move_to(&d.id, index, cx)));
+        let mut row = div().id(SharedString::from(format!("mods-row-{id}"))).flex().flex_col().rounded(px(theme::R_ITEM));
 
         if self.confirm == Some(Confirm::Remove(id.clone())) {
             let (rid, cid) = (id.clone(), id.clone());
@@ -123,27 +84,13 @@ impl ModsPanel {
                 .into_any_element();
         }
 
-        let handle = {
-            let drag = DragMod { id: id.clone(), name: name.clone(), from: index };
-            div()
-                .id(SharedString::from(format!("mods-drag-{id}")))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .w(px(20.))
-                .h(px(40.))
-                .rounded(px(6.))
-                .cursor(CursorStyle::OpenHand)
-                .hover(|s| s.bg(theme::white_a(0.06)))
-                .tooltip(crate::ui::tooltip(tr!("Drag to change the order")))
-                .on_drag(drag, |d, _, _, cx| cx.new(|_| DragChip(d.name.clone())))
-                .child(icon(Icon::DragIndicator, px(18.), theme::text_dim()))
-        };
+        let handle = self.reorder_handle(&id, index, name.clone(), cx);
         let sw = {
             let id = id.clone();
-            toggle(SharedString::from(format!("mods-sw-{id}")), m.enabled, false)
-                .on_click(cx.listener(move |this, _, _, cx| this.set_enabled(&id, !enabled, cx)))
+            toggle(SharedString::from(format!("mods-sw-{id}")), m.enabled, false).on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.set_enabled(&id, !enabled, cx);
+            }))
         };
         let thumb = self.thumb(m, cx);
 
@@ -186,6 +133,7 @@ impl ModsPanel {
                     .tooltip(crate::ui::tooltip(tr!("The game will probably not see this mod. Click to see why.")))
                     .child(status_pill(tr!("Check files"), theme::warning()))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
                         if !this.checking.remove(&id) {
                             this.checking.insert(id.clone());
                         }
@@ -224,6 +172,7 @@ impl ModsPanel {
                 .child(icon(Icon::Update, px(14.), theme::accent()))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
                     let key = this.key.clone();
                     this.service.update(cx, |s, cx| s.update(&key, &id, cx));
                 }))
@@ -243,11 +192,22 @@ impl ModsPanel {
                 .bg(if self.menu.as_ref().is_some_and(|m| m.id == id) { theme::white_a(0.10) } else { transparent_black() })
                 .hover(|s| s.bg(theme::white_a(0.10)))
                 .child(icon(Icon::MoreHoriz, px(20.), theme::text_muted()))
-                .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.open_menu(&id, ev.position(), cx)))
+                .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.open_menu(&id, ev.position(), cx);
+                }))
         };
 
         row = row.child(
             div()
+                .id(format!("mods-select-{id}"))
+                .when(!self.rename.as_ref().is_some_and(|r| r.id == id), |row| {
+                    row.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.reorder.selection.click(&rows, index, event.modifiers());
+                        cx.notify();
+                    }))
+                })
                 .flex()
                 .items_center()
                 .gap(px(10.))
@@ -386,6 +346,7 @@ impl ModsPanel {
                 .hover(|s| s.opacity(1.))
                 .child(status_pill(text, color))
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
                     if !this.expanded.remove(&id) {
                         this.expanded.insert(id.clone());
                     }

@@ -13,13 +13,14 @@ mod render_notes;
 mod render_plugins;
 mod render_row;
 mod render_support;
+mod reorder;
 
 pub use render_support::experimental_pill;
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use gpui_kit::base::input::InputState;
+use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use heronite_data::CollectionGame;
@@ -134,6 +135,8 @@ pub struct ModsPanel {
     menu: Option<RowMenu>,
     rename: Option<Rename>,
     confirm: Option<Confirm>,
+    search: Entity<InputState>,
+    reorder: reorder::Reorder,
     expanded: HashSet<String>,
     checking: HashSet<String>,
     debug_tip: Option<render_support::Tip>,
@@ -172,6 +175,13 @@ impl ModsPanel {
                 s.refresh_handlers(cx);
             });
         }
+        let search = crate::ui::fields::new_input(window, cx, "", tr!("Search mods"));
+        cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
         let browse = browse::Browse::new(window, cx);
         let links = game_tab::LinksForm::new(window, cx);
         let mut this = Self {
@@ -184,6 +194,8 @@ impl ModsPanel {
             menu: None,
             rename: None,
             confirm: None,
+            search,
+            reorder: Default::default(),
             expanded: HashSet::new(),
             checking: HashSet::new(),
             debug_tip: None,
@@ -209,10 +221,12 @@ impl ModsPanel {
 
     /// Esc closes what is open inside the drawer first. True when it did.
     pub fn on_escape(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let used = self.menu.take().is_some()
+        let used = self.reorder.cancel()
+            || self.menu.take().is_some()
             || self.rename.take().is_some()
             || self.confirm.take().is_some()
-            || self.naming_overwrite.take().is_some();
+            || self.naming_overwrite.take().is_some()
+            || (self.tab == Tab::Installed && self.reorder.selection.clear());
         if used {
             cx.notify();
         }
@@ -296,7 +310,7 @@ impl ModsPanel {
             .child(switch)
     }
 
-    pub(in crate::dialogs) fn render_parts(&mut self, _drawer_scroll: ScrollHandle, window: &mut Window, cx: &mut Context<Self>) -> Parts {
+    pub(in crate::dialogs) fn render_parts(&mut self, drawer_scroll: ScrollHandle, window: &mut Window, cx: &mut Context<Self>) -> Parts {
         self.images.update(cx, |im, _| im.frame(window));
         let view = self.snapshot(cx);
         let tab_items: Vec<(Tab, &'static str, Icon)> =
@@ -314,7 +328,7 @@ impl ModsPanel {
         let body = match (&view, self.tab) {
             (_, Tab::Browse) => self.render_browse(view.as_ref(), window, cx),
             (None, _) => self.render_loading(),
-            (Some(v), Tab::Installed) => self.render_installed(v, window, cx),
+            (Some(v), Tab::Installed) => self.render_installed(v, drawer_scroll, window, cx),
             (Some(v), Tab::Game) => self.render_game(v, window, cx),
             (Some(v), Tab::Plugins) => self.render_plugins(v, cx),
         };

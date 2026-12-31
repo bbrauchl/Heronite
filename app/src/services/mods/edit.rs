@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
@@ -195,17 +196,12 @@ impl ModsService {
         );
     }
 
-    pub(super) fn edit_move(&mut self, game_key: &str, mod_id: &str, to_index: usize, cx: &mut Context<Self>) {
-        self.edit_list(
-            game_key,
-            true,
-            |l| {
-                let before: Vec<String> = l.mods.iter().map(|m| m.id.clone()).collect();
-                store::move_mod(l, mod_id, to_index);
-                before.iter().ne(l.mods.iter().map(|m| &m.id))
-            },
-            cx,
-        );
+    pub(crate) fn set_mods_enabled(&mut self, key: &str, ids: &HashSet<String>, on: bool, cx: &mut Context<Self>) {
+        self.edit_list(key, true, |list| store::set_mods_enabled(list, ids, on), cx);
+    }
+
+    pub(crate) fn reorder_visible(&mut self, key: &str, visible: &[String], order: &[usize], cx: &mut Context<Self>) {
+        self.edit_list(key, true, |list| store::reorder_visible(list, visible, order), cx);
     }
 
     pub(super) fn edit_rename(&mut self, game_key: &str, mod_id: &str, name: String, cx: &mut Context<Self>) {

@@ -13,8 +13,9 @@ const MENU_W: f32 = 210.;
 impl ModsPanel {
     pub(super) fn render_row_menu(&mut self, v: &View, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
-        let (index, m) = v.g.list.mods.iter().enumerate().find(|(_, m)| m.id == menu.id)?;
-        let last = v.g.list.mods.len() - 1;
+        let m = v.g.list.get(&menu.id)?;
+        let rows = self.reorder.visible()?;
+        let index = rows.iter().position(|id| *id == menu.id)?;
         let id = m.id.clone();
         let name = m.name.clone();
         let item = |key: &'static str, ic: Icon, label: &'static str| {
@@ -53,20 +54,19 @@ impl ModsPanel {
             item("rename", Icon::Edit, tr!("Rename"))
                 .on_click(cx.listener(move |this, _, window, cx| this.start_rename(&id, &name, window, cx)))
         });
-        panel = panel.child(menu_separator());
-        if index > 0 {
-            let id = id.clone();
-            panel = panel.child(item("up", Icon::ArrowUpward, tr!("Move up")).on_click(cx.listener(move |this, _, _, cx| {
+        let mut separator = true;
+        for (down, key, icon, label) in
+            [(false, "up", Icon::ArrowUpward, tr!("Move up")), (true, "down", Icon::ArrowDownward, tr!("Move down"))]
+        {
+            let Some(order) = self.reorder.selection.step(&rows, index, down) else { continue };
+            if separator {
+                panel = panel.child(menu_separator());
+                separator = false;
+            }
+            let rows = rows.clone();
+            panel = panel.child(item(key, icon, label).on_click(cx.listener(move |this, _, _, cx| {
                 this.menu = None;
-                this.move_to(&id, index - 1, cx);
-                cx.notify();
-            })));
-        }
-        if index < last {
-            let id = id.clone();
-            panel = panel.child(item("down", Icon::ArrowDownward, tr!("Move down")).on_click(cx.listener(move |this, _, _, cx| {
-                this.menu = None;
-                this.move_to(&id, index + 1, cx);
+                this.service.update(cx, |s, cx| s.reorder_visible(&this.key, &rows, &order, cx));
                 cx.notify();
             })));
         }

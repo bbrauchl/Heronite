@@ -385,11 +385,6 @@ impl ModsService {
         self.edit_enabled(game_key, mod_id, on, cx);
     }
 
-    /// Moves a mod to `to_index` of the load order.
-    pub fn move_mod(&mut self, game_key: &str, mod_id: &str, to_index: usize, cx: &mut Context<Self>) {
-        self.edit_move(game_key, mod_id, to_index, cx);
-    }
-
     pub fn rename(&mut self, game_key: &str, mod_id: &str, name: String, cx: &mut Context<Self>) {
         self.edit_rename(game_key, mod_id, name, cx);
     }
