@@ -40,11 +40,29 @@ struct Built {
 
 /// Unpacks `path` (a folder is used where it is), asks the installer's questions if it has any, and builds the mod.
 fn install_archive(env: &JobEnv, path: &Path, build: Build) -> Result<Built, String> {
+    install_revision(env, path, build, None)
+}
+
+pub(super) fn install_catalog(env: &JobEnv, path: &Path, entry: ModEntry, old: Option<&ModEntry>) -> Result<Outcome, String> {
+    let replace = old.map(|m| m.id.clone());
+    let previous = old.and_then(|m| m.fomod.clone());
+    let built = install_revision(env, path, Build { entry, replace, previous }, old)?;
+    Ok(Outcome::Installed { name: built.entry.name, updated: old.is_some(), dependencies: 0, misplaced: built.misplaced })
+}
+
+fn install_revision(env: &JobEnv, path: &Path, build: Build, expected: Option<&ModEntry>) -> Result<Built, String> {
     let Build { mut entry, mut replace, previous } = build;
     let _turn = env.install_turn().ok_or_else(cancelled)?;
     env.stage(JobStage::Extracting);
     let dirs = env.root.game(&env.key);
     let mut list = env.shared.ensure_loaded(&env.root, &env.key, &env.game.title);
+    if let Some(old) = expected {
+        if list.get(&old.id).is_none_or(|m| {
+            m.source != old.source || m.installed_at != old.installed_at || m.installer != old.installer || m.archive != old.archive
+        }) {
+            return Err("The installed mod changed while downloading".into());
+        }
+    }
     let found = facts::resolve(&env.paths, &env.game);
     let game_dir = found.dir.clone().ok_or_else(|| no_game_folder(&env.game.title))?;
     let known = games::find(env.game.steam_app_id.as_deref(), &env.game.title);
@@ -392,6 +410,7 @@ impl ModsService {
             ModSource::Thunderstore { namespace, name, .. } => {
                 self.start_thunderstore(game_key, &namespace, &name, Some(update.version), true, cx);
             }
+            ModSource::Extension { .. } => self.catalog_update(game_key, entry, cx),
             ModSource::File => self.notice(game_key, tr!("A mod added from a file cannot be updated from here"), true, cx),
         }
     }

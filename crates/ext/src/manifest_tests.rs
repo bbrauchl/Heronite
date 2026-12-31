@@ -874,3 +874,23 @@ fn a_sort_order_reads_a_game_key_that_is_a_number_or_a_string() {
     assert_refused(&views("sorts", &rows), "contributes.sorts lists more than 16 sorts");
     assert!(parse(&views("sorts", &rows[..16])).is_ok(), "16 are allowed");
 }
+
+#[test]
+fn sources_require_a_resolver_and_complete_search_operations() {
+    let source = |ops: &str| {
+        format!(
+            r#"{MINIMAL}
+[[contributes.source_providers]]
+api = 1
+id = "example"
+label = "Example"
+operations = [{ops}]
+"#
+        )
+    };
+    assert!(parse(&source(r#""resolve""#)).is_ok());
+    assert!(parse(&source(r#""match", "search", "files", "resolve", "update""#)).is_ok());
+    for ops in [r#""link""#, r#""resolve", "files""#, r#""resolve", "unknown""#, r#""resolve", "resolve""#] {
+        assert!(parse(&source(ops)).is_err());
+    }
+}

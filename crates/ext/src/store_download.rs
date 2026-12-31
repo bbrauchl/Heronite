@@ -424,6 +424,51 @@ fn read_ahead(mut body: Box<dyn Read + Send>) -> io::Result<Receiver<io::Result<
     Ok(rx)
 }
 
+/// A download into the host's mod cache. No folder handle is issued to the extension.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModDownload {
+    pub file_name: String,
+    pub url: String,
+    pub auth: Option<DownloadAuth>,
+    pub size: Option<u64>,
+    pub sha256: Option<String>,
+}
+
+pub fn download_mod(
+    t: &DownloadTarget<'_>,
+    plan: &ModDownload,
+    dest: &Path,
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &mut dyn FnMut(DownloadProgress),
+) -> Result<(), DownloadError> {
+    check_download_fields(&plan.url, plan.sha256.as_deref(), plan.auth.as_ref()).map_err(DownloadError::Plan)?;
+    let cancelled = || cancel.load(std::sync::atomic::Ordering::Relaxed);
+    if cancelled() {
+        return Err(DownloadError::Cancelled);
+    }
+    let header = auth_header(t, plan.auth.as_ref())?;
+    let stream = open(t, &plan.url, header.as_ref().map(|(name, value)| OriginHeader { name, value }), None)?;
+    if stream.status != 200 {
+        return Err(DownloadError::Status(stream.status));
+    }
+    let limit = 16 * 1024 * 1024 * 1024_u64;
+    if stream.length.or(plan.size).is_some_and(|n| n > limit) || matches!((stream.length,plan.size),(Some(a),Some(b)) if a!=b) {
+        return Err(DownloadError::Plan("Unexpected mod download size".into()));
+    }
+    let policy =
+        Transfer { total: stream.length.or(plan.size), sha256: plan.sha256.as_deref(), limit, exact: plan.size, stall: STALL_TIMEOUT };
+    transfer(stream, dest, policy, cancelled, progress)
+}
+
+struct Transfer<'a> {
+    total: Option<u64>,
+    sha256: Option<&'a str>,
+    limit: u64,
+    exact: Option<u64>,
+    stall: Duration,
+}
+
 fn write_file(
     stream: HttpStream,
     dest: &Path,
@@ -433,6 +478,17 @@ fn write_file(
     stall: Duration,
     progress: &mut dyn FnMut(DownloadProgress),
 ) -> Result<(), DownloadError> {
+    transfer(stream, dest, Transfer { total, sha256, limit: u64::MAX, exact: None, stall }, || cancel.is_requested(), progress)
+}
+
+fn transfer(
+    stream: HttpStream,
+    dest: &Path,
+    policy: Transfer<'_>,
+    cancelled: impl Fn() -> bool,
+    progress: &mut dyn FnMut(DownloadProgress),
+) -> Result<(), DownloadError> {
+    let Transfer { total, sha256, limit, exact, stall } = policy;
     let disk = |e: io::Error| DownloadError::Disk(e.to_string());
     let part = part_of(dest);
     // A stale one of an earlier failure is replaced.
@@ -448,7 +504,7 @@ fn write_file(
     let mut done = 0u64;
     progress(DownloadProgress { done, total, elapsed: Duration::ZERO });
     loop {
-        if cancel.is_requested() {
+        if cancelled() {
             return Err(DownloadError::Cancelled);
         }
         let chunk = match chunks.recv_timeout(CANCEL_POLL) {
@@ -469,6 +525,9 @@ fn write_file(
             break;
         }
         heard = Instant::now();
+        if done + chunk.len() as u64 > exact.unwrap_or(limit) {
+            return Err(DownloadError::Plan("Mod exceeds download size".into()));
+        }
         file.write_all(&chunk).map_err(disk)?;
         if let Some(h) = hasher.as_mut() {
             h.update(&chunk);
@@ -479,7 +538,7 @@ fn write_file(
             progress(DownloadProgress { done, total: total.map(|t| t.max(done)), elapsed: started.elapsed() });
         }
     }
-    if let Some(expected) = length.filter(|len| done < *len) {
+    if let Some(expected) = exact.or(length).filter(|len| done < *len) {
         return Err(DownloadError::Incomplete { got: done, expected });
     }
     if let (Some(h), Some(want)) = (hasher, sha256) {
@@ -490,7 +549,7 @@ fn write_file(
     }
     file.sync_all().map_err(disk)?;
     drop(file);
-    if cancel.is_requested() {
+    if cancelled() {
         return Err(DownloadError::Cancelled);
     }
     fs::rename(&part, dest).map_err(disk)?;

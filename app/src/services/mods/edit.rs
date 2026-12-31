@@ -182,6 +182,10 @@ impl ModsService {
         );
     }
 
+    pub(crate) fn forget_catalog(&mut self, game: &str, key: &str, cx: &mut Context<Self>) {
+        self.edit_list(game, false, |list| list.catalogs.remove(key).is_some(), cx);
+    }
+
     pub(super) fn edit_active(&mut self, game_key: &str, on: bool, cx: &mut Context<Self>) {
         let written = self.games.get(game_key).map(|g| g.overwrite).unwrap_or_default();
         let changed = self.edit_list(

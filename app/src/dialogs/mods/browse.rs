@@ -47,6 +47,7 @@ impl<T> Results<T> {
 
 pub(super) struct Browse {
     pub source: Source,
+    pub catalog_query: Entity<InputState>,
     pub input: Entity<InputState>,
     pub nexus_sort: SearchSort,
     pub ts_order: Ordering,
@@ -67,6 +68,7 @@ impl Browse {
         })
         .detach();
         Self {
+            catalog_query: fields::new_input(window, cx, "", tr!("Search mods")),
             source: Source::Nexus,
             input,
             nexus_sort: SearchSort::Endorsements,

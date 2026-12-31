@@ -1,0 +1,17 @@
+api = 1
+id = "source-catalog"
+name = "Example catalog"
+version = "1.0.0"
+author = "Heronite"
+license = "GPL-3.0-only"
+description = "A sample mod source with two variants, updates and a browser handoff."
+main = "main.js"
+
+[permissions.network]
+hosts = ["example.org"]
+
+[[contributes.source_providers]]
+api = 1
+id = "forest"
+label = "Forest catalog"
+operations = ["match", "search", "files", "link", "resolve", "update"]

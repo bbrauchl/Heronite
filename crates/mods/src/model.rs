@@ -32,6 +32,8 @@ impl DeploymentBackend {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ModList {
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub catalogs: std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub installers: Vec<String>,
     pub format: u32,
@@ -126,6 +128,12 @@ pub enum ModSource {
     /// Added from an archive or a folder on disk.
     #[default]
     File,
+    Extension {
+        provider: String,
+        game_id: String,
+        item_id: String,
+        artifact_id: String,
+    },
     Nexus {
         domain: String,
         mod_id: u64,
@@ -141,7 +149,7 @@ pub enum ModSource {
 impl ModSource {
     pub fn page_url(&self) -> Option<String> {
         match self {
-            ModSource::File => None,
+            ModSource::File | ModSource::Extension { .. } => None,
             ModSource::Nexus { domain, mod_id, .. } => Some(format!("https://www.nexusmods.com/{domain}/mods/{mod_id}")),
             ModSource::Thunderstore { community, namespace, name } => {
                 Some(format!("https://thunderstore.io/c/{community}/p/{namespace}/{name}/"))

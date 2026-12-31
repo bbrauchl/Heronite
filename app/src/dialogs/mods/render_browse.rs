@@ -28,10 +28,28 @@ impl ModsPanel {
     pub(super) fn render_browse(&mut self, v: Option<&View>, _window: &mut Window, cx: &mut Context<Self>) -> Div {
         let Some(v) = v else { return self.render_loading() };
         let sources = Self::sources(v);
-        if sources.is_empty() {
+        let mut col = div().flex().flex_col().gap(px(12.));
+        let catalogs = crate::services::mods::sources::available(&self.game);
+        if !catalogs.is_empty() {
+            col = col.child(fields::search_box(&self.browse.catalog_query));
+            for (key, label) in catalogs {
+                let binding = v.g.list.catalogs.get(&key).map(|id| format!(" · {id}")).unwrap_or_default();
+                col = col.child(button_sm(format!("mods-catalog-{key}"), ButtonKind::Glass, format!("{label} · {key}{binding}")).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        let query = this.browse.catalog_query.read(cx).value().trim().to_owned();
+                        if query.contains("://") {
+                            this.browse.catalog_query.update(cx, |i, cx| i.set_value("", window, cx));
+                        }
+                        this.service.update(cx, |s, cx| s.browse_catalog(&this.key, key.clone(), query, cx));
+                    }),
+                ));
+            }
+            if sources.is_empty() {
+                return col;
+            }
+        } else if sources.is_empty() {
             return self.unlinked(cx);
         }
-        let mut col = div().flex().flex_col().gap(px(12.));
 
         let mut top = div().flex().items_center().gap(px(10.));
         if sources.len() > 1 {
