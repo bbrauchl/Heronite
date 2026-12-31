@@ -204,6 +204,7 @@ impl ModsPanel {
                         this.menu = None;
                         this.confirm = None;
                         this.rename = None;
+                        this.close_conflicts();
                         cx.notify();
                     })
                     .ok();

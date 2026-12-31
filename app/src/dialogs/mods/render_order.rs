@@ -15,7 +15,7 @@ use std::collections::HashSet;
 
 use super::render_conflicts::title_with_conflicts;
 use super::reorder::{ConflictSelection, OrderList, OrderRow, OrderView};
-use super::{ModsPanel, View};
+use super::{ConflictRow, ModsPanel, View};
 use crate::icons::Icon;
 use crate::theme;
 use crate::ui::controls::{card_box, toggle, toggle_inactive};
@@ -176,6 +176,7 @@ impl ModsPanel {
 
     pub(super) fn close_order(&mut self) {
         self.advanced_order = false;
+        self.layer_conflicts = Default::default();
         self.reorder.pending_selection = Default::default();
         self.reorder.clear_selection(OrderList::Advanced);
         self.reorder.cancel();
@@ -319,7 +320,7 @@ impl ModsPanel {
                     .collect(),
                 scroll.clone(),
             );
-            if !overwrite && !pending.is_empty() {
+            if !overwrite && !pending.is_empty() && self.layer_conflicts.expanded.is_none() {
                 if let Some(index) = shown.iter().position(|(run, _)| selected_leaf(run)) {
                     view.reveal(index, window);
                 }
@@ -486,8 +487,9 @@ impl ModsPanel {
         if let ModSource::Nexus { file_id, .. } = layer.entry.source {
             details.push_str(&format!("\n{}", tr!("Nexus file ID: {id}", id = file_id)));
         }
+        let conflict_row = ConflictRow::Layer(layer_id.clone());
         let conflicts = game.conflicts.as_ref().and_then(|conflicts| conflicts.per_layer.get(&layer_id));
-        let badges = conflicts.map(|c| self.conflict_badges(c)).unwrap_or_default();
+        let badges = conflicts.map(|c| self.conflict_badges(&id, &conflict_row, c, cx)).unwrap_or_default();
         let title = div()
             .id(format!("{id}-label"))
             .min_w_0()
@@ -527,6 +529,7 @@ impl ModsPanel {
                 return;
             }
             this.reorder.clear_selection(OrderList::Advanced);
+            this.close_conflicts();
             this.service
                 .update(cx, |service, cx| service.set_layers_enabled(&this.key, &HashSet::from([layer_id.clone()]), !requested, cx));
             cx.notify();
@@ -537,7 +540,10 @@ impl ModsPanel {
             .child(title_with_conflicts(title, badges).ml(indent).flex_1())
             .child(self.layer_files_button(&id, layer.path(dirs), cx).h(px(24.)))
             .child(switch);
-        let row = div().id(id).flex().flex_col().rounded(px(theme::R_ITEM)).child(header);
+        let mut row = div().id(id).flex().flex_col().rounded(px(theme::R_ITEM)).child(header);
+        if let Some(conflicts) = conflicts.filter(|_| self.layer_conflicts.expanded.as_ref() == Some(&conflict_row)) {
+            row = self.expanded_row(row, game, &conflict_row, &conflicts.files, cx);
+        }
         row
     }
 }

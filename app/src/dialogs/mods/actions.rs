@@ -64,6 +64,7 @@ impl ModsPanel {
     pub(super) fn remove_mod(&mut self, id: &str, cx: &mut Context<Self>) {
         let key = self.key.clone();
         self.confirm = None;
+        self.close_conflicts();
         if self.configuring.as_deref() == Some(id) {
             self.configuring = None;
         }

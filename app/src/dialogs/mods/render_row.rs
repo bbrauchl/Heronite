@@ -8,7 +8,7 @@ use heronite_mods::{ModEntry, ModSource};
 
 use super::render_options::paused_group_message;
 
-use super::{format, Confirm, ModsPanel, View};
+use super::{format, Confirm, ConflictRow, ModsPanel, View};
 use crate::dialogs::art_images::picture;
 use crate::icons::Icon;
 use crate::pages::{status_pill, tag_pill};
@@ -99,6 +99,7 @@ impl ModsPanel {
     fn configure_button(&self, id: String, cx: &mut Context<Self>) -> Stateful<Div> {
         button_sm(format!("mods-configure-{id}"), ButtonKind::Ghost, tr!("Configure")).on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
+            this.close_conflicts();
             this.rename = None;
             this.configuring = Some(id.clone());
             this.menu = None;
@@ -194,7 +195,12 @@ impl ModsPanel {
             Some(group) => c.package(group, &id),
             None => c.per_group.get(&id).or_else(|| c.per_mod.get(&id)),
         });
+        let conflict_row = match collection {
+            Some(group) => ConflictRow::Package { group: group.to_owned(), id: id.clone() },
+            None => ConflictRow::Mod(id.clone()),
+        };
         let foreground = self.configuring.is_none() || kind != ModRowKind::Standalone;
+        let expanded = foreground && self.mod_conflicts.expanded.as_ref() == Some(&conflict_row);
         let download = matches!(kind, ModRowKind::Download | ModRowKind::ManagedDownload);
         let paused = collection.is_some_and(|group| v.g.list.paused_groups.contains(group));
         let overlay = heronite_mods::providers::Overlay::configurable(m);
@@ -287,7 +293,7 @@ impl ModsPanel {
             );
         }
         if let Some(c) = conflicts {
-            meta = meta.children(self.conflict_badges(c));
+            meta = meta.children(self.conflict_badges(&id, &conflict_row, c, cx));
         }
         if !needed.is_empty() {
             meta = meta
@@ -346,6 +352,11 @@ impl ModsPanel {
         );
         if checking {
             row = row.child(self.check_files(m, paused, cx));
+        }
+        if expanded {
+            if let Some(c) = conflicts {
+                row = self.expanded_row(row, &v.g, &conflict_row, &c.files, cx);
+            }
         }
         if configuring && m.components.is_some() {
             row = row.child(self.package_options(v, &id, &[id.as_str()], cx));

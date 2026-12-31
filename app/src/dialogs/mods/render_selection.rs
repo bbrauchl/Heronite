@@ -19,6 +19,7 @@ pub(super) fn selection_hint() -> Div {
 impl ModsPanel {
     pub(super) fn delete_button(&self, packages: BTreeSet<String>, cx: &mut Context<Self>) -> Stateful<Div> {
         button_sm("mods-bulk-delete", ButtonKind::Danger, tr!("Delete")).on_click(cx.listener(move |this, _, _, cx| {
+            this.close_conflicts();
             this.ask(Confirm::DeletePackages(packages.clone()), cx);
         }))
     }
