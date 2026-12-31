@@ -26,6 +26,10 @@ pub(super) fn set_state(manager: Option<Arc<ExtManager>>, installed: &[Installed
     *STATE.write().unwrap_or_else(|e| e.into_inner()) = Some(HookState { manager, hooked });
 }
 
+pub fn provider_manager() -> Option<Arc<ExtManager>> {
+    STATE.read().unwrap_or_else(|e| e.into_inner()).as_ref()?.manager.clone()
+}
+
 /// What the extensions ask of a game about to start.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct LaunchHook {

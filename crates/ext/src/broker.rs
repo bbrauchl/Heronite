@@ -153,9 +153,13 @@ const MAX_CHOICE_DESCRIPTION: usize = 240;
 /// ([`structure::MAX_NAME`]): renaming or deleting it takes its name as it is.
 const MAX_EXISTING_NAME: usize = 1024;
 
+/// A read-only capability scoped to one provider request.
+pub type ProviderReader = Arc<dyn Fn(&str, Value) -> Result<Value, String> + Send + Sync>;
+
 /// Routes all guest host calls (`ctx.*` / `heronite:<module>`) to their
 /// respective brokers with full permission, scope, gesture, and budget checks.
 pub struct RuntimeBroker {
+    pub(crate) provider_reads: Mutex<HashMap<(String, u64), ProviderReader>>,
     contexts: RwLock<HashMap<String, Arc<ExtRuntimeContext>>>,
     data_store: Arc<ExtDataStore>,
     library: Arc<dyn LibraryHost>,
@@ -196,6 +200,7 @@ impl RuntimeBroker {
         secrets: Arc<dyn SecretBackend>,
     ) -> Self {
         Self {
+            provider_reads: Mutex::default(),
             contexts: RwLock::new(HashMap::new()),
             data_store,
             library,
@@ -1730,6 +1735,10 @@ impl HostBroker for RuntimeBroker {
             return Err(format!("extension \"{ext_id}\" is not registered with RuntimeBroker"));
         };
         let call = self.call_ctx(ext_id, invocation);
+        if matches!(op, "mods.list" | "mods.readText") {
+            let read = self.provider_reads.lock().get(&(ext_id.to_owned(), invocation)).cloned().ok_or("Provider input expired")?;
+            return read(op, args);
+        }
         debug_assert_eq!(call.invocation, invocation);
         match self.dispatch(&ctx, op, args, &call) {
             Ok(v) => Ok(v),

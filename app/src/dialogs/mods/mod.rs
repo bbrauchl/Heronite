@@ -325,12 +325,29 @@ impl ModsPanel {
         let status = self.render_header(view.as_ref(), cx);
 
         let vh = f32::from(window.viewport_size().height);
-        let body = match (&view, self.tab) {
-            (_, Tab::Browse) => self.render_browse(view.as_ref(), window, cx),
-            (None, _) => self.render_loading(),
-            (Some(v), Tab::Installed) => self.render_installed(v, drawer_scroll, window, cx),
-            (Some(v), Tab::Game) => self.render_game(v, window, cx),
-            (Some(v), Tab::Plugins) => self.render_plugins(v, cx),
+        let prompt = self.service.read(cx).prompt(&self.key);
+        let body = if let Some(prompt) = prompt {
+            use crate::ui::controls::{button_sm, ButtonKind};
+            let job = prompt.job;
+            let mut card = div().flex().flex_col().gap(px(10.)).p(px(16.)).child(prompt.title);
+            for (index, label) in prompt.actions.into_iter().enumerate() {
+                card = card.child(
+                    button_sm(format!("mods-prompt-{job}-{index}"), ButtonKind::Glass, label)
+                        .on_click(cx.listener(move |this, _, _, cx| this.service.update(cx, |s, cx| s.answer_prompt(job, index, cx)))),
+                );
+            }
+            card.child(
+                button_sm("mods-cancel-prompt", ButtonKind::Ghost, tr!("Cancel"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.service.update(cx, |s, cx| s.cancel_job(job, cx)))),
+            )
+        } else {
+            match (&view, self.tab) {
+                (_, Tab::Browse) => self.render_browse(view.as_ref(), window, cx),
+                (None, _) => self.render_loading(),
+                (Some(v), Tab::Installed) => self.render_installed(v, drawer_scroll, window, cx),
+                (Some(v), Tab::Game) => self.render_game(v, window, cx),
+                (Some(v), Tab::Plugins) => self.render_plugins(v, cx),
+            }
         };
         // Accept archives throughout the Mods body, even with an empty list.
         let body = div()

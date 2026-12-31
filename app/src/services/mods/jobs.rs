@@ -48,7 +48,16 @@ pub(super) enum Outcome {
     Failed(String),
 }
 
+#[derive(Clone)]
+pub(crate) struct Prompt {
+    pub job: u64,
+    pub title: String,
+    pub actions: Vec<String>,
+    answer: mpsc::Sender<usize>,
+}
+
 pub(super) enum Msg {
+    Prompt(Prompt),
     Update {
         job: u64,
         change: Change,
@@ -79,6 +88,7 @@ pub(super) enum Msg {
 
 /// The channel the threads report on, and what the service keeps per job.
 pub(super) struct Work {
+    prompts: VecDeque<Prompt>,
     pub tx: UnboundedSender<Msg>,
     cancels: HashMap<u64, Arc<AtomicBool>>,
     answers: HashMap<u64, mpsc::Sender<Answer>>,
@@ -93,7 +103,7 @@ impl Work {
 
     pub fn new() -> (Self, UnboundedReceiver<Msg>) {
         let (tx, rx) = unbounded();
-        (Self { tx, cancels: HashMap::new(), answers: HashMap::new(), fomods: VecDeque::new() }, rx)
+        (Self { tx, prompts: VecDeque::new(), cancels: HashMap::new(), answers: HashMap::new(), fomods: VecDeque::new() }, rx)
     }
 }
 
@@ -112,6 +122,19 @@ pub(super) struct JobEnv {
 }
 
 impl JobEnv {
+    pub fn choose(&self, title: String, actions: Vec<String>) -> Result<usize, String> {
+        let (answer, rx) = mpsc::channel();
+        self.send(Msg::Prompt(Prompt { job: self.id, title, actions, answer }));
+        while !self.cancel.load(Ordering::Relaxed) {
+            match rx.recv_timeout(Duration::from_millis(150)) {
+                Ok(index) => return Ok(index),
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => break,
+            }
+        }
+        Err(super::install::cancelled())
+    }
+
     pub fn send(&self, msg: Msg) {
         // The service is gone: the app is closing.
         let _ = self.tx.unbounded_send(msg);
@@ -232,8 +255,24 @@ impl ModsService {
         .detach();
     }
 
+    pub(crate) fn prompt(&self, key: &str) -> Option<Prompt> {
+        self.work.prompts.iter().find(|p| self.jobs.iter().any(|j| j.id == p.job && j.game_key == key)).cloned()
+    }
+    pub(crate) fn answer_prompt(&mut self, id: u64, index: usize, cx: &mut Context<Self>) {
+        if let Some(i) = self.work.prompts.iter().position(|p| p.job == id) {
+            if let Some(p) = self.work.prompts.remove(i) {
+                let _ = p.answer.send(index);
+            }
+            cx.emit(ModsEvent::Jobs);
+        }
+    }
+
     fn on_message(&mut self, msg: Msg, cx: &mut Context<Self>) {
         match msg {
+            Msg::Prompt(p) => {
+                self.work.prompts.push_back(p);
+                cx.emit(ModsEvent::Jobs);
+            }
             Msg::Update { job, change } => {
                 let Some(j) = self.jobs.iter_mut().find(|j| j.id == job) else { return };
                 if matches!(j.stage, JobStage::Done | JobStage::Failed | JobStage::Cancelled) {
@@ -279,6 +318,7 @@ impl ModsService {
     fn finish_job(&mut self, id: u64, outcome: Outcome, cx: &mut Context<Self>) {
         self.work.cancels.remove(&id);
         self.work.answers.remove(&id);
+        self.work.prompts.retain(|p| p.job != id);
         self.drop_fomod_of(id, cx);
         let Some(at) = self.jobs.iter().position(|j| j.id == id) else { return };
         let game_key = self.jobs[at].game_key.clone();

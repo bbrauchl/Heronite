@@ -52,6 +52,8 @@ pub fn looks_misplaced(mod_dir: &Path, game_dir: &Path, profile: &Profile) -> bo
 
 /// What goes where.
 pub enum Plan {
+    /// Validated, game-relative file mappings.
+    Provider(crate::provider::Files),
     /// [`layout::auto`] decides.
     Auto,
     /// The FOMOD wizard's result: sources relative to [`Staged::fomod`],
@@ -152,6 +154,17 @@ fn build(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     let (src_root, rules, mode) = match plan {
+        Plan::Provider(files) => {
+            let mut placer = Placer::new(into, seeds, Transfer::Copy, cancel);
+            for (src, dest) in files.0 {
+                let path = crate::provider::existing(&staged.root, &src)?;
+                if !path.is_file() {
+                    return Err("Mod input changed".into());
+                }
+                placer.place(&path, false, &components(&dest)?)?;
+            }
+            return Ok(());
+        }
         Plan::Auto => {
             let rules = layout::auto(&staged.root, ctx.profile, ctx.game_dir, &entry.source);
             (staged.root.as_path(), rules, if staged.owned { Transfer::Move } else { Transfer::Copy })
@@ -292,6 +305,24 @@ mod tests {
 
     const SKYRIM: &str = "489830";
     static NO: AtomicBool = AtomicBool::new(false);
+
+    #[test]
+    fn extension_plan_is_game_relative_and_failed_rebuild_preserves_install() {
+        let e = env(SKYRIM);
+        put(e.src.join("a"), "old");
+        let mut list = ModList::new("g", "Skyrim");
+        let plan = || {
+            Plan::Provider(
+                crate::provider::files(&e.src, serde_json::json!({"files":[{"op":"copy","from":"a","to":"custom/test"}]})).unwrap(),
+            )
+        };
+        let id = commit(&e.ctx(), &mut list, &e.folder(), plan(), entry("Demo"), None, &NO).unwrap();
+        assert_eq!(e.files(&id), ["custom/test"]);
+        let next = plan();
+        fs::remove_file(e.src.join("a")).unwrap();
+        assert!(commit(&e.ctx(), &mut list, &e.folder(), next, entry("Demo"), Some(&id), &NO).is_err());
+        assert_eq!(fs::read_to_string(e.dirs.mod_dir(&id).join("custom/test")).unwrap(), "old");
+    }
 
     #[test]
     fn auto_install_unwraps_and_spells_like_the_game() {

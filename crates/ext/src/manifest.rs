@@ -1065,10 +1065,39 @@ impl Moment {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModProvider {
+    pub api: u32,
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub products: Vec<String>,
+    #[serde(default)]
+    pub markers: Vec<String>,
+}
+
+fn provider(api: u32, id: &str, label: &str, products: &[String]) -> Result<(), ExtError> {
+    if api != 1 || products.len() > 256 {
+        return Err(err("Unsupported provider API or too many games"));
+    }
+    local_id("provider.id", id)?;
+    line("provider.label", label, 80)?;
+    unique("provider.products", products.iter().map(String::as_str))?;
+    for product in products {
+        let Some((store, game)) = product.split_once(':') else { return Err(err("Expected store:game for provider product")) };
+        local_id("product.store", store)?;
+        line("product.game", game, 160)?;
+    }
+    Ok(())
+}
+
 /// `[contributes]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Contributes {
+    #[serde(default)]
+    pub mod_providers: Vec<ModProvider>,
     #[serde(default)]
     pub commands: Vec<CommandContribution>,
     #[serde(default)]
@@ -1498,6 +1527,21 @@ pub fn parse(text: &str) -> Result<Manifest, ExtError> {
     let permissions = permissions(&id, raw.permissions.unwrap_or_default())?;
     let data = check_data(raw.data)?;
     check_contributes(&id, &contributes, &data)?;
+    unique("mod_providers", contributes.mod_providers.iter().map(|p| p.id.as_str()))?;
+    if contributes.mod_providers.len() > 32 {
+        return Err(err("Too many mod providers"));
+    }
+    for p in &contributes.mod_providers {
+        provider(p.api, &p.id, &p.label, &p.products)?;
+        if p.markers.len() > 32 {
+            return Err(err("Too many mod markers"));
+        }
+        for path in &p.markers {
+            if path.len() > 512 || path.contains(['\\', ':']) || path.split('/').any(|s| matches!(s, "" | "." | "..")) {
+                return Err(err("Invalid mod marker"));
+            }
+        }
+    }
     check_keybindings(&mut contributes)?;
     check_search(&contributes.search)?;
     crate::library_views::check(&mut contributes, &data)?;

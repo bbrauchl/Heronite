@@ -400,6 +400,22 @@ impl ExtManager {
         self.dev.write().remove(ext_id);
     }
 
+    /// Only registered (enabled) contributions participate in game settings.
+    pub fn mod_providers(&self) -> Vec<(String, crate::manifest::ModProvider)> {
+        self.manifests.read().iter().flat_map(|(id, m)| m.contributes.mod_providers.iter().cloned().map(|p| (id.clone(), p))).collect()
+    }
+
+    /// The host chooses the reader. Background tasks and concurrent invocations
+    /// of the same extension cannot reuse it.
+    pub fn invoke_provider(&self, id: &str, handler: &str, args: Value, read: crate::broker::ProviderReader) -> Result<Value, ExtError> {
+        let invocation = next_invocation();
+        let key = (id.to_owned(), invocation);
+        self.broker.provider_reads.lock().insert(key.clone(), read);
+        let result = self.supervisor.invoke_as(id, handler, args, InvokeOptions::event(), invocation);
+        self.broker.provider_reads.lock().remove(&key);
+        result
+    }
+
     /// Returns the [`GrantStore`] for a registered extension.
     pub fn grants(&self, ext_id: &str) -> Option<Arc<GrantStore>> {
         self.broker.context(ext_id).map(|c| c.grants.clone())

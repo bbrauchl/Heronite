@@ -1,7 +1,22 @@
-# Proposal for a mod provider API
+# Mod providers
 
-**Draft for review.** These manifest keys, handler and host calls are proposed.
-Current Heronite builds do not accept them.
+## Try the example
+
+Run `heronite-rs --ext-dev crates/ext/tests/addons/seasonal-textures`
+from a checkout with the extension host installed beside the app. The
+example uses fictional game IDs. Replace `products` in `extension.toml`
+with the target game or remove it for a local test game. Use a disposable
+game folder for the example.
+
+1. In **Game Settings → Mods → Game**, enable the installer. This grants
+   read access to matching inputs for this game. With no markers Heronite
+   asks before probing each input.
+2. Create a folder containing `seasons.json` with
+   `{"format":"seasonal-textures","name":"Forest"}`. Put different files
+   at `base/ground.dds` and `winter/ground.dds`.
+3. Add that folder under **Installed**, toggle snow and apply. Inspect
+   `Data/ground.dds` in the resulting mod folder. The GOG example uses
+   `Content` instead. Use **⋯ → Configure** to rebuild from the kept input.
 
 A provider turns a staged archive or folder and the player's choices into
 **one file tree for one installed mod**. Heronite can then show, move,
@@ -132,7 +147,7 @@ plan arrives. The host owns the installed ID, enabled state and load order.
    `{ entries: [{ name, kind }], nextCursor? }`.
    `mods.readText({ handle, path })` returns bounded UTF-8 metadata.
    Keep large files in the host.
-   Invalidate the plan if the input changes before apply.
+   The host checks source paths again during placement. Keep the input unchanged during installation.
 2. **Validate.** Resolve `from` inside the staged input and `to` relative to
    the game directory. Reject escapes, links outside the tree, missing
    files, file/directory clashes and empty output. Detect collisions using
