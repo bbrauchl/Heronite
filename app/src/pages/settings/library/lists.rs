@@ -284,7 +284,7 @@ impl SettingsPage {
             (_, true) => (Icon::Favorite, tr!("Remove from favourites"), ""),
             (_, false) => (Icon::FavoriteBorder, tr!("Add to favourites"), tr!("Removed")),
         };
-        let tint = if on && which == List::Favourites { theme::rgb_a(255, 209, 102, 1.).into() } else { theme::white_a(0.95) };
+        let tint = if on && which == List::Favourites { theme::favourite().into() } else { theme::white_a(0.95) };
         let app = game.app.clone();
         let button = div()
             .id(SharedString::from(format!("lib-switch-{app}")))

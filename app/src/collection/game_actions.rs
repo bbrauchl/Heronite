@@ -248,7 +248,7 @@ impl CollectionView {
                 "fav",
                 tr!("Remove from favourites"),
                 Icon::Favorite,
-                "unfavourite unfavorite star desfavoritar favorito estrela",
+                "unfavourite unfavorite heart star desfavoritar favorito coracao coração estrela",
             )
         } else {
             item(
@@ -256,7 +256,7 @@ impl CollectionView {
                 "fav",
                 tr!("Add to favourites"),
                 Icon::FavoriteBorder,
-                "favourite favorite star like favoritar favorito estrela curtir",
+                "favourite favorite heart star like favoritar favorito coracao coração estrela curtir",
             )
         });
         if game.installed {

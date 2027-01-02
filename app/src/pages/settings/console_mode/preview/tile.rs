@@ -11,7 +11,6 @@ use crate::theme;
 
 const HEADER_H: f32 = 10.;
 const BAR_H: f32 = 12.;
-const HEART: u32 = 0xf5cd5b;
 
 #[derive(Clone, Copy)]
 pub(super) struct Dress {
@@ -158,7 +157,7 @@ impl Pic<'_, '_> {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(crate::ui::icon(Icon::Favorite, self.u(5.5), rgb(HEART))),
+                        .child(crate::ui::icon(Icon::Favorite, self.u(5.5), theme::favourite())),
                 );
             }
         }

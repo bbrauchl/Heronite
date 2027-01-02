@@ -102,6 +102,11 @@ pub fn tool_button(id: impl Into<ElementId>, ic: Icon, active: bool) -> Stateful
 
 /// Round translucent button used in the focus panel (tools 36px, footer 42px).
 pub fn round_button(id: impl Into<ElementId>, ic: Icon, diameter: f32, bg_alpha: f32) -> Stateful<Div> {
+    round_button_tinted(id, ic, diameter, bg_alpha, theme::round_icon())
+}
+
+/// [`round_button`] with an explicit icon tint.
+pub fn round_button_tinted(id: impl Into<ElementId>, ic: Icon, diameter: f32, bg_alpha: f32, color: impl Into<Hsla>) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -113,7 +118,7 @@ pub fn round_button(id: impl Into<ElementId>, ic: Icon, diameter: f32, bg_alpha:
         .cursor_pointer()
         .bg(theme::round_fill(bg_alpha))
         .hover(|s| s.bg(theme::round_fill_hover()))
-        .child(icon(ic, px(diameter * 0.52), theme::round_icon()))
+        .child(icon(ic, px(diameter * 0.52), color))
 }
 
 /// Pill chip (`.collectionFocus__chip`).

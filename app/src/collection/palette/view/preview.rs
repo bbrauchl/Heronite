@@ -142,7 +142,7 @@ impl PaletteView {
                     d.child(div().absolute().top(px(6.)).right(px(6.)).p(px(4.)).rounded_full().bg(theme::black_a(0.55)).child(icon(
                         Icon::Favorite,
                         px(12.),
-                        theme::accent(),
+                        theme::favourite(),
                     )))
                 }),
         )

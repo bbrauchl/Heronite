@@ -342,7 +342,7 @@ when = "data.viewer"   # optional
 | Pages: the ☰ menu's row, the page's entry in the palette, console mode's menu, the bumpers' page order | `nav.downloads`, `nav.stats`, `nav.wine`, `nav.emulators`, `nav.recomps`, `nav.stores` (the Stores row and every store page), `nav.software` |
 | The header | `view.filter_button`, `view.quick_toolbar`, `view.filter_chips`, `view.mode_switch`, `status.pills` |
 | The game page and the drawer | `game.status_picker`, `game.action_buttons` (favourite and settings), `game.rating`, `game.quick_facts`, `game.left_off`, `game.copies`, `game.overview`, `game.screenshots`, `game.media`, `game.details`, `game.dlc`, `game.hltb`, `game.achievements`, `game.timeline`, `game.related`, `game.links` |
-| Covers | `card.title`, `card.caption`, `card.store_badges`, `card.category_badges`, `card.favourite_star`, `card.status_dot`, `card.copies_badge` |
+| Covers | `card.title`, `card.caption`, `card.store_badges`, `card.category_badges`, `card.favourite_badge` (alias `card.favourite_star`), `card.status_dot`, `card.copies_badge` |
 
 The ids of the last three groups are a theme layout's widget ids: they go
 from Heronite's own screens and from a theme's layout alike, taking no room

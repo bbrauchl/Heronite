@@ -132,6 +132,7 @@ pub const CARD_WIDGETS: &[&str] = &[
     "card.store_badges",
     "card.category_badges",
     "card.favourite_star",
+    "card.favourite_badge",
     "card.status_dot",
     "card.install_progress",
     "card.copies_badge",

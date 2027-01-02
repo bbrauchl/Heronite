@@ -12,7 +12,6 @@ use heronite_images::Variant;
 use super::super::category_badges::{self as cats, CategoryBadge};
 use super::super::data::parse_day;
 use super::super::family_art::FamilyPick;
-use super::super::focus_left::STAR;
 use super::super::whole_cover;
 use super::super::CollectionView;
 use crate::console::kit::{self, u};
@@ -563,7 +562,7 @@ fn heart() -> Div {
     div().size(u(24.)).rounded_full().bg(theme::black_a(0.7)).flex().items_center().justify_center().child(crate::ui::icon(
         Icon::Favorite,
         u(14.),
-        rgb(STAR),
+        theme::favourite(),
     ))
 }
 

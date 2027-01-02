@@ -11,7 +11,6 @@ use super::super::hero::{card_surface, clip, fit_words, pill_button, played_time
 use super::super::layouts::{body_width, step};
 use super::detail_text;
 use super::sheet::side_sheet;
-use crate::collection::focus_left::STAR;
 use crate::collection::vm::FocusVm;
 use crate::console::kit::{self, u};
 use crate::console::list::{ListNav, Outcome, Row, Value};
@@ -525,7 +524,7 @@ fn hero_button(b: Button, rows: &[Row], g: &CollectionGame, focused: bool) -> Di
             });
             (Icon::Flag, name, None)
         }
-        Button::Favourite if g.favourite => (Icon::Favorite, None, Some(rgb(STAR))),
+        Button::Favourite if g.favourite => (Icon::Favorite, None, Some(theme::favourite_ink())),
         Button::Favourite => (Icon::FavoriteBorder, None, None),
         Button::Settings => (Icon::Tune, None, None),
         Button::Achievements => (Icon::Trophy, None, None),

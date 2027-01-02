@@ -45,7 +45,6 @@ use super::super::super::vm::{DetailField, DetailValue};
 use super::super::super::CollectionView;
 use super::super::hero::{fitted_title, logo_element, HeroSize};
 use super::cinema;
-use crate::collection::focus_left::STAR;
 use crate::console::kit::{self, u};
 use crate::console::look;
 use crate::console::motion::{self, Axis, Follow, FrameClock, Glide};
@@ -482,7 +481,7 @@ impl CollectionView {
                     let name = self.console_status(g).map_or_else(|| tr!("Status").to_string(), |(name, _)| name);
                     button(id, on, Icon::Flag, Some(name.into()), None, false)
                 }
-                SpotAct::Favourite if g.favourite => button(id, on, Icon::Favorite, None, Some(rgb(STAR)), false),
+                SpotAct::Favourite if g.favourite => button(id, on, Icon::Favorite, None, Some(theme::favourite_ink()), false),
                 SpotAct::Favourite => button(id, on, Icon::FavoriteBorder, None, None, false),
             };
             div()

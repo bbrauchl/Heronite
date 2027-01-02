@@ -454,9 +454,9 @@ pub(super) fn theme_card(
             }),
             "card.store_badges" => store_chip.take().map(IntoElement::into_any_element),
             "card.category_badges" => (look.categories.is_some() && !s.categories.is_empty()).then(|| inline_categories(&s.categories)),
-            "card.favourite_star" => vm
-                .favourite
-                .then(|| badge_tag().px(px(4.)).child(icon(Icon::Favorite, px(12.), theme::rgb_a(255, 209, 102, 1.))).into_any_element()),
+            "card.favourite_star" | "card.favourite_badge" => {
+                vm.favourite.then(|| badge_tag().px(px(4.)).child(icon(Icon::Favorite, px(12.), theme::favourite())).into_any_element())
+            }
             "card.status_dot" => t.status.map(|c| {
                 div().flex_none().size(px(9.)).rounded_full().bg(c).border_1().border_color(theme::black_a(0.35)).into_any_element()
             }),
@@ -616,7 +616,7 @@ fn top_badges(hidden: bool, favourite: bool, family: bool) -> Div {
         .font_weight(theme::W_BOLD)
         .text_color(theme::white_a(0.9))
         .when(hidden, |d| d.child(tag().child(icon(Icon::VisibilityOff, px(11.), theme::white_a(0.9))).child(tr!("Hidden"))))
-        .when(favourite, |d| d.child(tag().px(px(4.)).child(icon(Icon::Favorite, px(12.), theme::rgb_a(255, 209, 102, 1.)))))
+        .when(favourite, |d| d.child(tag().px(px(4.)).child(icon(Icon::Favorite, px(12.), theme::favourite()))))
         .when(family, |d| d.child(tag().child(icon(Icon::AccountCircle, px(11.), theme::white_a(0.9))).child(tr!("Family"))))
 }
 

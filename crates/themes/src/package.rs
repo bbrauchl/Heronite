@@ -604,6 +604,10 @@ mod tests {
         let bad_layout = br#"<col><widget id="game.play_button"/></col>"#;
         let e = assemble(with(minimal(), "layouts/card.xml", bad_layout), "x".into()).unwrap_err();
         assert!(matches!(&e, ThemeError::Layout(m) if m.starts_with("layouts/card.xml: <widget> at line 1")), "{e}");
+        for widget in ["card.favourite_star", "card.favourite_badge"] {
+            let xml = format!(r#"<col><widget id="card.cover"/><widget id="{widget}"/></col>"#);
+            assert!(assemble(with(minimal(), "layouts/card.xml", xml.as_bytes()), "x".into()).is_ok(), "{widget}");
+        }
 
         let fonts = manifest_plus("[fonts.ui]\nfamily = \"Atkinson\"\nfile = \"fonts/a.ttf\"\n");
         assert!(matches!(assemble(with(minimal(), MANIFEST, &fonts), "x".into()), Err(ThemeError::MissingFile(_))));

@@ -12,10 +12,10 @@ use super::{whole_cover, CollectionView};
 use crate::icons::Icon;
 use crate::theme;
 use crate::ui::hidden_parts::{self, hidden};
-use crate::ui::{icon, round_button, tooltip};
+use crate::ui::{icon, round_button, round_button_tinted, tooltip};
 use heronite_i18n::tr;
 
-/// Gold of a favourite heart and of the rating stars.
+/// Gold of the rating stars.
 pub(super) const STAR: u32 = 0xf4d35e;
 const NARROW_COVER_W: f32 = 120.;
 
@@ -400,9 +400,15 @@ impl CollectionView {
             .items_center()
             .gap(px(6.))
             .child(
-                round_button("focus-fav", if vm.favourite { Icon::Favorite } else { Icon::FavoriteBorder }, 36., 0.72)
-                    .tooltip(tooltip(if vm.favourite { tr!("Remove from favourites") } else { tr!("Add to favourites") }))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_favourite(cx))),
+                round_button_tinted(
+                    "focus-fav",
+                    if vm.favourite { Icon::Favorite } else { Icon::FavoriteBorder },
+                    36.,
+                    0.72,
+                    if vm.favourite { theme::favourite_ink() } else { theme::round_icon() },
+                )
+                .tooltip(tooltip(if vm.favourite { tr!("Remove from favourites") } else { tr!("Add to favourites") }))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_favourite(cx))),
             )
             .child(
                 round_button("focus-settings", Icon::Settings, 36., 0.72)

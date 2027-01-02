@@ -258,6 +258,18 @@ pub fn brand_gold() -> Rgba {
 pub fn brand_gold_text() -> Rgba {
     rgb(0x2b1a07)
 }
+/// Rose-red of a favourite heart over dark cover pills and console tiles.
+pub fn favourite() -> Rgba {
+    rgb(0xf26378)
+}
+/// Rose-red of a favourite heart on surfaces whose lightness follows the theme (list rows, focus button, console hero buttons).
+pub fn favourite_ink() -> Rgba {
+    if console_light() {
+        rgb(0xc42843)
+    } else {
+        readable(favourite()).to_rgb()
+    }
+}
 pub fn selected_ring() -> Rgba {
     if let Some(c) = with_scheme(|_, s| rgba8_to_rgba(s.selection_ring)) {
         return c;
@@ -1104,6 +1116,13 @@ mod tests {
         set_appearance(Appearance { theme: Theme::Light, ..Appearance::default() });
         let on_light = to_rgb8(readable(rgb(0xffffff)).to_rgb());
         assert!(contrast(on_light, LIGHT_FLOOR) >= 4.5, "white on light: {on_light:?}");
+
+        set_appearance(Appearance { theme: Theme::Dark, ..Appearance::default() });
+        let fav_dark = to_rgb8(favourite_ink());
+        assert!(contrast(fav_dark, DARK_CEILING) >= 4.5, "favourite on dark: {fav_dark:?}");
+        set_appearance(Appearance { theme: Theme::Light, ..Appearance::default() });
+        let fav_light = to_rgb8(favourite_ink());
+        assert!(contrast(fav_light, LIGHT_FLOOR) >= 4.5, "favourite on light: {fav_light:?}");
         set_appearance(Appearance::default());
     }
 }

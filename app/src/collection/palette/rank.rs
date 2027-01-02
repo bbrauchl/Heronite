@@ -432,7 +432,7 @@ mod tests {
         let mut v = corpus();
         let items = [
             GameActionItem::new(GameAction::Primary, "primary", "Play", Icon::PlayArrow, "launch run start"),
-            GameActionItem::new(GameAction::Favourite, "fav", "Add to favourites", Icon::FavoriteBorder, "favourite star"),
+            GameActionItem::new(GameAction::Favourite, "fav", "Add to favourites", Icon::FavoriteBorder, "favourite heart star"),
             GameActionItem::new(GameAction::OpenFolder, "folder", "Open install folder", Icon::FolderOpen, ""),
             GameActionItem::new(GameAction::Settings, "settings", "Settings", Icon::Tune, ""),
             GameActionItem::new(GameAction::LocalUninstall, "local-uninstall", "Uninstall", Icon::DeleteForever, "remove delete"),

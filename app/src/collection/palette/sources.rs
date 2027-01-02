@@ -665,7 +665,7 @@ pub(super) fn view_entries(
             Only::Favourites.icon(),
             tr!("Show favourites only"),
             tr!("Stop showing favourites only"),
-            "favourite favorite star favoritos estrela somente apenas",
+            "favourite favorite heart star favoritos coracao coração estrela somente apenas",
         ),
         (
             Only::Updates,

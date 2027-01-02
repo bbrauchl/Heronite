@@ -122,7 +122,10 @@ pub const NEVER_HIDDEN: &[&str] = &[
 
 impl UiPart {
     pub fn parse(id: &str) -> Option<UiPart> {
-        UiPart::ALL.iter().copied().find(|p| p.id() == id)
+        match id {
+            "card.favourite_badge" => Some(UiPart::CardFavouriteStar),
+            _ => UiPart::ALL.iter().copied().find(|p| p.id() == id),
+        }
     }
 
     /// The part's bit in a set of hidden parts (at most 64 parts).
@@ -357,6 +360,9 @@ mod tests {
     fn widgets_map_to_parts_only_under_their_prefixes() {
         assert_eq!(UiPart::of_widget("game.overview"), Some(UiPart::Overview));
         assert_eq!(UiPart::of_widget("card.title"), Some(UiPart::CardTitle));
+        assert_eq!(UiPart::of_widget("card.favourite_star"), Some(UiPart::CardFavouriteStar));
+        assert_eq!(UiPart::of_widget("card.favourite_badge"), Some(UiPart::CardFavouriteStar));
+        assert_eq!(check("card.favourite_badge"), Ok(UiPart::CardFavouriteStar));
         assert_eq!(UiPart::of_widget("status.pills"), Some(UiPart::StatusPills));
         assert_eq!(UiPart::of_widget("action.play"), None);
         assert_eq!(UiPart::of_widget("game.cover"), None);
